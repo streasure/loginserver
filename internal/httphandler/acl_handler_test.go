@@ -9,40 +9,59 @@ import (
 	"github.com/streasure/loginserver/internal/config"
 )
 
-// TestCheckAdminTokenFailClosed 管理接口鉴权 fail-closed 回归：
-// 配置 token 为空时无论是否携带请求头一律拒绝（防空串与缺失头比对相等放行）；
-// 非空时缺失/错误头拒绝、正确头放行。
-func TestCheckAdminTokenFailClosed(t *testing.T) {
+// TestCheckAdminIPFailClosed 管理接口来源 IP 白名单 fail-closed 回归：
+// 白名单为空时任何来源一律拒绝；非空时仅白名单 IP/CIDR 命中放行，
+// 未命中来源（含携带伪造 X-Forwarded-For 的外部请求）拒绝并写 403。
+func TestCheckAdminIPFailClosed(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	old := config.GetConfig().Acl.AdminToken
-	defer func() { config.GetConfig().Acl.AdminToken = old }()
+	old := config.GetConfig().Acl.AdminIPs
+	defer func() { config.GetConfig().Acl.AdminIPs = old }()
 
-	newCtx := func(withHeader bool) *gin.Context {
+	newCtx := func(remoteAddr, xff string) *gin.Context {
 		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
+		c, engine := gin.CreateTestContext(w)
+		// 镜像生产接线：ugin 组件启动时对空 trustedProxies 调
+		// SetTrustedProxies(nil)（只信 TCP 对端），裸 engine 默认信任所有
+		// 代理会采信伪造 XFF，与生产行为不一致
+		if err := engine.SetTrustedProxies(nil); err != nil {
+			t.Fatalf("SetTrustedProxies(nil): %v", err)
+		}
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/acl/blacklist", nil)
-		if withHeader {
-			req.Header.Set(adminTokenHeader, "secret")
+		req.RemoteAddr = remoteAddr
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
 		}
 		c.Request = req
 		return c
 	}
 
-	// 空配置 token：带不带（哪怕“正确”）头都拒绝
-	config.GetConfig().Acl.AdminToken = ""
-	if checkAdminToken(newCtx(false)) {
-		t.Error("empty configured token without header must be rejected")
-	}
-	if checkAdminToken(newCtx(true)) {
-		t.Error("empty configured token with header must be rejected")
+	// 空白名单：任何来源都拒绝
+	config.GetConfig().Acl.AdminIPs = nil
+	if checkAdminIP(newCtx("127.0.0.1:5678", "")) {
+		t.Error("empty allowlist must reject loopback")
 	}
 
-	// 非空配置：缺失头/正确头
-	config.GetConfig().Acl.AdminToken = "secret"
-	if checkAdminToken(newCtx(false)) {
-		t.Error("missing header must be rejected")
+	// 精确 IP 命中放行，未命中拒绝
+	config.GetConfig().Acl.AdminIPs = []string{"127.0.0.1"}
+	if !checkAdminIP(newCtx("127.0.0.1:5678", "")) {
+		t.Error("allowlisted loopback must pass")
 	}
-	if !checkAdminToken(newCtx(true)) {
-		t.Error("matching header must pass")
+	if checkAdminIP(newCtx("203.0.113.9:5678", "")) {
+		t.Error("non-allowlisted source must be rejected")
+	}
+
+	// 伪造 X-Forwarded-For 绕不过白名单（trustedProxies 空 = 只信 TCP 对端，
+	// ClientIP 取 203.0.113.9 而非 XFF 里的 127.0.0.1）
+	if checkAdminIP(newCtx("203.0.113.9:5678", "127.0.0.1")) {
+		t.Error("spoofed X-Forwarded-For must not bypass allowlist")
+	}
+
+	// CIDR 命中放行
+	config.GetConfig().Acl.AdminIPs = []string{"10.0.0.0/8"}
+	if !checkAdminIP(newCtx("10.20.30.40:5678", "")) {
+		t.Error("source within allowlisted CIDR must pass")
+	}
+	if checkAdminIP(newCtx("11.20.30.40:5678", "")) {
+		t.Error("source outside allowlisted CIDR must be rejected")
 	}
 }

@@ -26,7 +26,7 @@ const (
 // 查询参数：limit（默认 200，最大 500）、sgateId（可选过滤）。
 // 返回 sess:conn hash 的摘要列表（不含 token/loginKey 等敏感字段）。
 func ListSessions(c *gin.Context) {
-	if !checkAdminToken(c) {
+	if !checkAdminIP(c) {
 		return
 	}
 	limit := listLimit(c, sessionListDefaultLimit, sessionListMaxLimit)
@@ -42,7 +42,7 @@ func ListSessions(c *gin.Context) {
 
 // ListAccountSessions 查询指定账号的在线会话（踢人路由反查/运维）。
 func ListAccountSessions(c *gin.Context) {
-	if !checkAdminToken(c) {
+	if !checkAdminIP(c) {
 		return
 	}
 	accountID := c.Query("accountId")

@@ -2,9 +2,9 @@ package httphandler
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strconv"
 
 	"github.com/streasure/loginserver/internal/config"
@@ -18,14 +18,23 @@ import (
 	"github.com/streasure/util/uhttp"
 )
 
-// adminTokenHeader 管理接口鉴权请求头
-const adminTokenHeader = "X-Admin-Token"
-
 // aclListDefaultLimit / aclListMaxLimit 名单列表接口默认/最大条数（直查 MySQL，防止无界查询）
 const (
 	aclListDefaultLimit = 1000
 	aclListMaxLimit     = 1000
 )
+
+// checkAdminIP 校验管理接口来源 IP 白名单（acl.adminIPs，精确 IP 或 CIDR），
+// 未命中写 403 并返回 false。来源取 c.ClientIP()（受 acl.trustedProxies 约束，
+// 空 = 只信 TCP 对端），X-Forwarded-For 伪造绕不过；白名单为空一律拒绝（fail-closed）。
+func checkAdminIP(c *gin.Context) bool {
+	ip, err := netip.ParseAddr(c.ClientIP())
+	if err != nil || !config.GetConfig().Acl.AdminIPAllowed(ip) {
+		c.JSON(http.StatusForbidden, uhttp.Failure(dto.CodeUnauthorized, "source ip not allowed"))
+		return false
+	}
+	return true
+}
 
 func init() {
 	ugin.RegisterController("/api/v1/acl/whitelist", &ugin.HttpMapping{Method: http.MethodPost, Controller: AddWhitelistIP})
@@ -40,20 +49,6 @@ func init() {
 	ugin.RegisterController("/api/v1/servers", &ugin.HttpMapping{Method: http.MethodGet, Controller: ListServers})
 }
 
-// checkAdminToken 校验管理接口 token（X-Admin-Token），失败写 401 并返回 false。
-// 常数时间比较，防时序侧信道逐字节探测
-func checkAdminToken(c *gin.Context) bool {
-	got := c.GetHeader(adminTokenHeader)
-	want := config.GetConfig().Acl.AdminToken
-	// 空 token 一律拒绝（fail-closed）：配置校验虽要求必填，此处兜底防
-	// 未加载/被清空时空串与缺失头比对相等而放行（sgate admin 同口径空即拒）。
-	if want == "" || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-		c.JSON(http.StatusUnauthorized, uhttp.Failure(dto.CodeUnauthorized, "unauthorized"))
-		return false
-	}
-	return true
-}
-
 // aclOpFailed 统一写增删失败响应
 func aclOpFailed(c *gin.Context, op string, err error) {
 	tlog.Error(c.Request.Context(), "acl %s failed err:%v", op, err)
@@ -64,10 +59,10 @@ func aclOpFailed(c *gin.Context, op string, err error) {
 	c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, op+" failed"))
 }
 
-// handleAdminMutate 管理接口写操作公共段：token 鉴权 → 绑定请求体 → 执行 → 统一响应。
+// handleAdminMutate 管理接口写操作公共段：来源 IP 白名单准入 → 绑定请求体 → 执行 → 统一响应。
 // fn 返回 ErrInvalidIP 按参数错误响应，其余按操作失败响应。
 func handleAdminMutate[T any](c *gin.Context, op string, fn func(ctx context.Context, req *T) error) {
-	if !checkAdminToken(c) {
+	if !checkAdminIP(c) {
 		return
 	}
 	var req T
@@ -81,9 +76,9 @@ func handleAdminMutate[T any](c *gin.Context, op string, fn func(ctx context.Con
 	c.JSON(http.StatusOK, uhttp.Success(true))
 }
 
-// handleAdminList 管理接口列表公共段：token 鉴权 → 解析 limit → 拉取 → 统一响应。
+// handleAdminList 管理接口列表公共段：来源 IP 白名单准入 → 解析 limit → 拉取 → 统一响应。
 func handleAdminList[T any](c *gin.Context, name string, fn func(ctx context.Context, limit int) ([]T, error)) {
-	if !checkAdminToken(c) {
+	if !checkAdminIP(c) {
 		return
 	}
 	rows, err := fn(c.Request.Context(), listLimit(c, aclListDefaultLimit, aclListMaxLimit))
@@ -165,7 +160,7 @@ func ListBannedRoles(c *gin.Context) {
 	handleAdminList(c, "list banned roles", service.GetAclService().ListBannedRoles)
 }
 
-// ListServers 服务器列表（读缓存，无需管理 token）
+// ListServers 服务器列表（读缓存，无需管理准入）
 func ListServers(c *gin.Context) {
 	list, err := service.GetAclService().ServerList(c.Request.Context())
 	if err != nil {

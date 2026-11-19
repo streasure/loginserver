@@ -64,7 +64,7 @@ db:
 
 acl:
   cacheTtl: 5m
-  adminToken: "loginserver-admin"
+  adminIPs: ["127.0.0.1", "::1"]
   trustedProxies: []
 
 # loginserver 与 sgate Kick 联动（单向 Kick 模型：封禁落库后下发踢人 RPC）

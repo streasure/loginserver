@@ -3,7 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
+	"net/netip"
 	"time"
 
 	"github.com/streasure/protocol/enums"
@@ -70,11 +70,29 @@ type LimitInfo struct {
 // 白/黑名单/封禁角色走进程内全量快照（启动加载 + 写路径即时应用，无 Redis 依赖）；
 // 服务器列表读写 Redis per-key 缓存，cacheTtl 为该缓存的 TTL。
 type AclConfig struct {
-	CacheTtl   time.Duration `yaml:"cacheTtl" default:"5m"`
-	AdminToken string        `yaml:"adminToken"` // HTTP 管理接口鉴权头 X-Admin-Token 的期望值
+	CacheTtl time.Duration `yaml:"cacheTtl" default:"5m"`
+	// AdminIPs 管理接口来源 IP/CIDR 白名单（HTTP 管理接口与 gRPC 管理类 RPC 共用）：
+	// 仅对端地址命中白名单才放行，空 = 拒绝全部（fail-closed，启动校验必填）。
+	// 来源经 c.ClientIP()（gin，受 trustedProxies 约束）取真实对端，XFF 伪造绕不过。
+	AdminIPs []string `yaml:"adminIPs"`
 	// TrustedProxies 信任的反代 IP/CIDR（经 ugin.WithTrustedProxies 接入 gin）：
 	// 空 = 只信 TCP 对端，防 X-Forwarded-For 伪造；部署在反代/SLB 之后时必须配置
 	TrustedProxies []string `yaml:"trustedProxies"`
+}
+
+// AdminIPAllowed 判断来源 IP 是否命中管理接口白名单（精确 IP 或 CIDR 包含，
+// IPv4-mapped IPv6 先 Unmap 归一）。白名单为空一律 false（fail-closed）。
+func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
+	if len(a.AdminIPs) == 0 || !ip.IsValid() {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, entry := range a.AdminIPs {
+		if p, err := netutil.ParseIPOrPrefix(entry); err == nil && p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 var _defaultConfig = &Config{}
@@ -87,10 +105,6 @@ func LoadConfig(configFile ...string) error {
 	cfg, err := uconfig.Load[Config](configFile...)
 	if err != nil {
 		return err
-	}
-	// 环境变量覆盖管理 token（生产避免明文落盘），在校验前应用
-	if v := os.Getenv("LOGINSERVER_ACL_ADMIN_TOKEN"); v != "" {
-		cfg.Acl.AdminToken = v
 	}
 	if err := validate(cfg); err != nil {
 		return fmt.Errorf("config validation: %w", err)
@@ -142,8 +156,13 @@ func validate(cfg *Config) error {
 	if cfg.Acl.CacheTtl <= 0 {
 		return errors.New("acl.cacheTtl must be positive")
 	}
-	if cfg.Acl.AdminToken == "" {
-		return errors.New("acl.adminToken is required")
+	if len(cfg.Acl.AdminIPs) == 0 {
+		return errors.New("acl.adminIPs is required (at least one IP/CIDR, e.g. 127.0.0.1)")
+	}
+	for _, ip := range cfg.Acl.AdminIPs {
+		if _, err := netutil.ParseIPOrPrefix(ip); err != nil {
+			return fmt.Errorf("acl.adminIPs %q is not a valid IP/CIDR", ip)
+		}
 	}
 	// sgate.internalToken 是封禁踢人链路（KickIP/KickAccounts）的内部鉴权凭据：
 	// 空值会导致拨号后全部 Kick 被 sgate 拒绝（封禁踢人静默失效），必须启动即失败

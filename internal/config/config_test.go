@@ -42,7 +42,7 @@ db:
 
 acl:
   cacheTtl: 5m
-  adminToken: "test-admin-token"
+  adminIPs: ["127.0.0.1", "::1"]
 
 sgate:
   internalToken: "test-sgate-internal-token"
@@ -261,7 +261,7 @@ redis:
 
 // trustedProxies 合法 IP/CIDR 原样解析（经 ugin.WithTrustedProxies 供 gin 信任反代）
 func TestLoadAclTrustedProxies(t *testing.T) {
-	yaml := strings.Replace(baseYaml, `  adminToken: "test-admin-token"`, `  adminToken: "test-admin-token"
+	yaml := strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: ["127.0.0.1", "::1"]
   trustedProxies: ["10.0.0.0/8", "192.168.1.1"]`, 1)
 	if err := LoadConfig(writeTempConfig(t, yaml)); err != nil {
 		t.Fatalf("LoadConfig: %v", err)
@@ -275,7 +275,7 @@ func TestLoadAclTrustedProxies(t *testing.T) {
 // trustedProxies 非法串在配置加载阶段早失败
 func TestLoadAclTrustedProxiesInvalid(t *testing.T) {
 	for _, bad := range []string{"not-an-ip", "10.0.0.0/8/8"} {
-		yaml := strings.Replace(baseYaml, `  adminToken: "test-admin-token"`, fmt.Sprintf(`  adminToken: "test-admin-token"
+		yaml := strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, fmt.Sprintf(`  adminIPs: ["127.0.0.1", "::1"]
   trustedProxies: [%q]`, bad), 1)
 		if err := LoadConfig(writeTempConfig(t, yaml)); err == nil {
 			t.Errorf("LoadConfig with trustedProxies %q should fail", bad)
@@ -283,13 +283,31 @@ func TestLoadAclTrustedProxiesInvalid(t *testing.T) {
 	}
 }
 
-// 环境变量 LOGINSERVER_ACL_ADMIN_TOKEN 覆盖 yaml 中的 adminToken（生产避免明文落盘）
-func TestLoadAdminTokenEnvOverride(t *testing.T) {
-	t.Setenv("LOGINSERVER_ACL_ADMIN_TOKEN", "env-secret-token")
+// 管理接口 IP 白名单必填且每项须为合法 IP/CIDR（缺失/空/非法条目启动即失败）
+func TestLoadAdminIPsRequired(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+	}{
+		{"missing", strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, "", 1)},
+		{"empty", strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: []`, 1)},
+		{"invalid entry", strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: ["not-an-ip"]`, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := LoadConfig(writeTempConfig(t, tc.yaml)); err == nil {
+				t.Error("LoadConfig should fail, got nil")
+			}
+		})
+	}
+}
+
+// 合法 adminIPs 原样解析
+func TestLoadAdminIPsValid(t *testing.T) {
 	if err := LoadConfig(writeTempConfig(t, baseYaml)); err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if got := GetConfig().Acl.AdminToken; got != "env-secret-token" {
-		t.Errorf("Acl.AdminToken = %q, want env override %q", got, "env-secret-token")
+	got := GetConfig().Acl.AdminIPs
+	if len(got) != 2 || got[0] != "127.0.0.1" || got[1] != "::1" {
+		t.Errorf("Acl.AdminIPs = %v, want [127.0.0.1 ::1]", got)
 	}
 }

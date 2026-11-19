@@ -25,19 +25,92 @@ scripts\start.bat config\loginserver_stress.yaml config\tlog_stress.yaml   # 压
 loginserver.exe -conf config\loginserver.yaml -logger config\tlog.yaml
 ```
 
-配置中的 `redis` 段由 `uredis.Config` 解析（`instances` 组织实例，池/时长参数未配置即用默认值），
-详见 util 文档 uredis 章节。
+Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、systemd）见下方「Linux 部署」。
 
-`db` 段由 `ugorm.Config` 解析（`configs` 组织实例，`maxIdleConns`/`maxOpenConns`/
-`maxIdleSeconds`/`maxLifeSeconds` 为全局池参数），形态与业务参考配置一致，
-详见 util 文档 ugorm 章节。`acl` 段为黑白名单/封禁角色与管理接口配置
-（`cacheTtl` 服务器列表 Redis 缓存 TTL、`adminToken` 管理接口鉴权、
-`trustedProxies` 信任的反代 IP/CIDR 列表——默认空 = 只信 TCP 对端，防
-`X-Forwarded-For` 伪造；部署在反代/SLB 之后时必须配置，否则对端 IP 取到的是反代地址）。
-`adminToken` 可用环境变量 `LOGINSERVER_ACL_ADMIN_TOKEN` 覆盖（生产避免明文落盘，优先级高于 yaml）。
+### 配置参数速查表
 
-`sgate.internalToken` 是封禁踢人链路（Kick RPC）的内部鉴权凭据，与 sgate 侧
-`kickInternalToken` 同值，缺失时启动即失败。
+**必填项**（缺项/非法值启动即失败，错误信息由 `internal/config/config.go` 校验给出）：
+
+| 参数 | 约束 | 说明 |
+|------|------|------|
+| `belong` / `serverType` / `zone` / `serverId` | 非空 | 服务身份；`serverId` 集群内唯一 |
+| `ports.httpAddr` | >0 且 ≠ 另两个端口 | HTTP 监听端口 |
+| `ports.grpcServiceAddr` | ≥0 且 ≠ 另两个端口 | gRPC 监听端口 |
+| `ports.pprofPort` | >0 且 ≠ 另两个端口 | pprof 端口 |
+| `redis.instances` | 非空 | `rmodel` 固定取实例名 `rdb` |
+| `etcd.endpoints` / `etcd.servicePrefix` | 非空 | 注册与发现 |
+| `db.configs.<名>.host` / `dbname` / `uid` | 非空（至少一个实例） | 业务库；池参数 `maxIdleConns`/`maxOpenConns`/`maxIdleSeconds`/`maxLifeSeconds` 非负 |
+| `limits.loginTokenExpireSeconds` | >0（默认 `86400`） | loginToken 有效期（秒） |
+| `acl.cacheTtl` | >0（默认 `5m`） | 服务器列表 Redis 缓存 TTL |
+| `acl.adminIPs` | 非空（至少 1 条合法 IP/CIDR） | 管理接口来源 IP 白名单（HTTP 管理接口 + gRPC 管理类 RPC 共用），空 = 拒绝全部 |
+| `sgate.internalToken` | 非空 | 封禁踢人 Kick RPC 内部鉴权，**必须与 sgate 侧 `kickInternalToken` 同值**，否则封禁踢人静默失效 |
+
+**可选项与默认值**（未配置即用默认，完整形态见 `config/loginserver.yaml` 行内注释）：
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `limits.validateTokenCacheTtl` | `1s` | token 校验进程内缓存窗口；`0s` 禁用，撤销生效延迟上界 = 该值 |
+| `perf.gcPercent` | `100` | GOGC 等效值；`0` 跳过。yaml 推荐 `300`（本机压测吞吐最优） |
+| `perf.memoryLimitPercent` | `90` | 软内存上限 = 机器总内存 × 百分比；`0` 跳过 |
+| `load.cpuLimit` / `memLimit` / `cpuReject` / `memReject` | 全 `0` = 不启用 | 自适应准入软/硬边界（%），硬边界须大于软边界；`interval`/`sustain`/`cooldown`/`release`/`apiAddr` 有默认（`2s`/`3s`/`10s`/`5`/关闭） |
+| `etcd.leaseTTL` | `10s` | 注册租约时长 |
+| `acl.trustedProxies` | `[]` | 信任的反代 IP/CIDR（防 `X-Forwarded-For` 伪造）；**直连部署保持空**，部署在反代/SLB 之后必须配置，否则对端 IP 取到反代地址。管理接口白名单判定同样受它影响（反代场景见下） |
+| `redis` 池/时长参数 | util 默认 | `readTimeout`/`writeTimeout`/`poolSize` 等，详见 util 文档 uredis 章节 |
+| `db` 池参数 | ugorm 默认 | `configs` 组织实例，详见 util 文档 ugorm 章节 |
+
+**环境变量**：无。全部配置走 yaml（含 `acl.adminIPs` 管理白名单与密钥项 `sgate.internalToken`），本服务不读任何环境变量。
+
+配置分层原则：**启动引导配置**（端口/连接串/池参数/白名单）进 yaml，**业务持久状态**（黑白名单/封禁角色/服务器列表）进 MySQL，**运行时可重建状态**（会话索引/列表缓存）进 Redis——数据类配置不放系统参数层，因为连接 Redis/MySQL 本身就需要配置（引导依赖不能自指）；密钥同理：连接串先于一切存在，单独放 env 只增加一层而解决不了引导问题，故随 yaml 部署（`chmod 600` 保护即可）。
+
+### Linux 部署
+
+前置依赖：Go（构建）、MySQL 8、Redis、etcd。
+
+```bash
+# 1. 构建
+go build -o ./loginserver ./cmd/loginserver
+
+# 2. 建库建表（一次性）
+mysql -h 127.0.0.1 -u root -proot < sql/create_database.sql
+mysql -h 127.0.0.1 -u root -proot < sql/create_tables.sql
+
+# 3. 改 config/loginserver.yaml：redis/db/etcd 连接信息 + acl.adminIPs 管理白名单
+#    （默认仅环回；跨机运维需追加运维机 IP/CIDR，如 ["127.0.0.1","::1","10.0.0.0/8"]）
+#    + sgate.internalToken（须与 sgate 配置同值，否则封禁踢人静默失效）
+
+# 4. 启动（构建 + 前台运行）
+scripts/start-linux.sh
+
+# 或手动：
+./loginserver -conf ./config/loginserver.yaml -logger ./config/tlog.yaml
+```
+
+验证：
+
+```bash
+curl -s -X POST http://127.0.0.1:10001/api/v1/version         # 期望 200（公开接口）
+curl -s "http://127.0.0.1:10001/api/v1/acl/blacklist?limit=1" # 期望 200（本机在白名单）
+# 白名单外来源调用管理接口 → 403 + code=1006（source ip not allowed）
+```
+
+systemd 部署示例：
+
+```ini
+# /etc/systemd/system/loginserver.service
+[Unit]
+Description=loginserver
+After=network.target mysql.service redis.service etcd.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/loginserver
+ExecStart=/opt/loginserver/loginserver -conf ./config/loginserver.yaml -logger ./config/tlog.yaml
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ## 数据库
 
@@ -75,8 +148,15 @@ token 不匹配直接返回 `valid=false`。
 
 ### 管理接口（HTTP）
 
-请求头 `X-Admin-Token` 必须等于配置 `acl.adminToken`（服务器列表除外），失败返回 401 + `code=1006`。
-增删直接写 MySQL 并同步应用本地快照。
+管理接口（ACL 增删查、会话列表，服务器列表除外）按**来源 IP 白名单**准入：对端地址须命中
+配置 `acl.adminIPs`（精确 IP 或 CIDR），未命中返回 403 + `code=1006`（source ip not allowed）。
+判定取 `ClientIP()`（受 `acl.trustedProxies` 约束，空 = 只信 TCP 对端，`X-Forwarded-For`
+伪造绕不过）；白名单为空一律拒绝（fail-closed，启动校验必填）。增删直接写 MySQL 并同步应用本地快照。
+
+反代/SLB 后部署时对端是反代地址，两种配法二选一：白名单直接写反代 IP；或配好 `trustedProxies`
+后写真实客户端 IP/CIDR（运维机网段）。gRPC 侧管理类 RPC（当前 proto 未暴露，拦截器为未来
+新增 RPC 的默认护栏）同样按对端 IP 走 `acl.adminIPs`，`ValidateLoginToken`/
+`BatchValidateLoginTokens`/Health 在免准入白名单内，不受影响。
 
 | 方法 | 路径 | 请求体 | 说明 |
 |------|------|--------|------|
