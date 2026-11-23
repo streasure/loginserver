@@ -10,7 +10,7 @@ import (
 )
 
 // TestCheckAdminIPFailClosed 管理接口来源 IP 白名单 fail-closed 回归：
-// 白名单为空时任何来源一律拒绝；非空时仅白名单 IP/CIDR 命中放行，
+// 白名单为空时任何来源一律拒绝；非空时仅白名单精确 IP 命中放行，
 // 未命中来源（含携带伪造 X-Forwarded-For 的外部请求）拒绝并写 403。
 func TestCheckAdminIPFailClosed(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -56,12 +56,18 @@ func TestCheckAdminIPFailClosed(t *testing.T) {
 		t.Error("spoofed X-Forwarded-For must not bypass allowlist")
 	}
 
-	// CIDR 命中放行
-	config.GetConfig().Acl.AdminIPs = []string{"10.0.0.0/8"}
-	if !checkAdminIP(newCtx("10.20.30.40:5678", "")) {
-		t.Error("source within allowlisted CIDR must pass")
+	// 仅精确 IP：同网段非精确来源不放行（CIDR 不再是合法条目）
+	config.GetConfig().Acl.AdminIPs = []string{"10.0.0.1"}
+	if !checkAdminIP(newCtx("10.0.0.1:5678", "")) {
+		t.Error("exact allowlisted ip must pass")
 	}
-	if checkAdminIP(newCtx("11.20.30.40:5678", "")) {
-		t.Error("source outside allowlisted CIDR must be rejected")
+	if checkAdminIP(newCtx("10.0.0.2:5678", "")) {
+		t.Error("same-subnet but non-exact source must be rejected")
+	}
+
+	// 网段串本身也不再是合法白名单条目（解析失败 = 不命中任何来源）
+	config.GetConfig().Acl.AdminIPs = []string{"10.0.0.0/8"}
+	if checkAdminIP(newCtx("10.20.30.40:5678", "")) {
+		t.Error("cidr entry must not match any source")
 	}
 }

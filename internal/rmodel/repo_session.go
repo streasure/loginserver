@@ -2,7 +2,6 @@ package rmodel
 
 import (
 	"context"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -13,11 +12,10 @@ import (
 //	sess:conn:{sgateId}:{connId} hash  {account_id, ip, login_at}
 //	sess:acct:{accountId}         set  成员 {sgateId}:{connId}
 //	sess:ip:{ip}                  set  成员 {sgateId}:{connId}
-//	sess:ip24:{a.b.c.0/24}        set  成员 {sgateId}:{connId}（CIDR 踢人路由用）
 //
 // 由 loginserver 在 ValidateLoginToken 校验通过（sgate 携带会话上下文）时写入；
 // 无主动清理，连接关闭后靠 TTL 自然过期收敛（无效 Kick 对已关闭连接无副作用）。
-// 封禁时 SMEMBERS 解析 sgateId 去重后下发 Kick；CIDR 封禁走 ip24 前缀键路由。
+// 封禁时 SMEMBERS 解析 sgateId 去重后下发 Kick（纯 IP 精确索引，不支持网段）。
 const sessionCacheTTL = 24 * time.Hour
 
 func sessionConnKey(sgateID, connID string) string {
@@ -32,23 +30,12 @@ func sessionIPKey(ip string) string {
 	return getKey("sess", "ip", ip)
 }
 
-// sessionIP24Key IPv4 /24 前缀键（CIDR 踢人路由）；IPv6 无 ip24 索引（前缀太大）。
-func sessionIP24Key(ip string) string {
-	addr, err := netip.ParseAddr(ip)
-	if err != nil || !addr.Is4() {
-		return ""
-	}
-	prefix := netip.PrefixFrom(addr, 24)
-	return getKey("sess", "ip24", prefix.String())
-}
-
 // sessionMember 三键共用的集合成员：{sgateId}:{connId}
 func sessionMember(sgateID, connID string) string {
 	return sgateID + ":" + connID
 }
 
 // WriteSession 写入会话缓存（pipeline 原子提交，TTL 24h）。
-// IPv4 额外写 sess:ip24:{/24} 前缀键（CIDR 踢人路由）。
 // 失败不影响登录主流程（调用方 best-effort 记日志）。
 func WriteSession(ctx context.Context, sgateID, connID, accountID, ip string) error {
 	if sgateID == "" || connID == "" || accountID == "" {
@@ -63,7 +50,6 @@ func WriteSession(ctx context.Context, sgateID, connID, accountID, ip string) er
 	connKey := sessionConnKey(sgateID, connID)
 	acctKey := sessionAcctKey(accountID)
 	ipKey := sessionIPKey(ip)
-	ip24Key := sessionIP24Key(ip)
 
 	pipe := rdb.TxPipeline()
 	pipe.HSet(ctx, connKey,
@@ -75,10 +61,6 @@ func WriteSession(ctx context.Context, sgateID, connID, accountID, ip string) er
 	if ip != "" {
 		pipe.SAdd(ctx, ipKey, member)
 		pipe.Expire(ctx, ipKey, sessionCacheTTL)
-	}
-	if ip24Key != "" {
-		pipe.SAdd(ctx, ip24Key, member)
-		pipe.Expire(ctx, ip24Key, sessionCacheTTL)
 	}
 	pipe.SAdd(ctx, acctKey, member)
 	pipe.Expire(ctx, acctKey, sessionCacheTTL)
@@ -126,53 +108,6 @@ func SessionSgatesByAccount(ctx context.Context, accountID string) ([]string, er
 		return nil, nil
 	}
 	return sessionSgates(ctx, sessionAcctKey(accountID))
-}
-
-// SessionSgatesByCIDR 查询 CIDR 网段覆盖的 sgate 实例（CIDR 踢人路由）。
-// 策略：对 /24 及更小的 CIDR，展开覆盖的 /24 前缀键并集去重；
-// /23 及更大的网段（覆盖面大）直接返回全部已知 sgate（调用方 fallback）。
-// 返回 (sgates, needAll)：needAll=true 表示网段太大无法精确路由。
-func SessionSgatesByCIDR(ctx context.Context, cidr string) (sgates []string, needAll bool, err error) {
-	p, err := netip.ParsePrefix(cidr)
-	if err != nil {
-		return nil, false, err
-	}
-	// /23 及更大（前缀位数更小）→ 覆盖面太大，返回 needAll
-	if p.Bits() < 24 && p.Addr().Is4() {
-		return nil, true, nil
-	}
-	// IPv6 无 ip24 索引
-	if p.Addr().Is6() {
-		return nil, true, nil
-	}
-	// 展开覆盖的 /24 前缀（最多 2^（24-bits) 个；/24=1, /25=2, ... /32=256）
-	seen := make(map[string]struct{})
-	for a := p.Masked().Addr(); p.Contains(a); {
-		key := sessionIP24Key(a.String())
-		if key != "" {
-			members, smErr := sessionSgates(ctx, key)
-			if smErr != nil {
-				return nil, false, smErr
-			}
-			for _, m := range members {
-				seen[m] = struct{}{}
-			}
-		}
-		// 推进到下一个 /24
-		a = a.Next()
-		if !a.IsValid() || a.Is4() && a.As4() == [4]byte{255, 255, 255, 255} {
-			break
-		}
-		// 检查是否已超出前缀范围
-		if !p.Contains(a) {
-			break
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for s := range seen {
-		out = append(out, s)
-	}
-	return out, false, nil
 }
 
 // SessionSummary 会话摘要（admin 列表用，不含敏感字段）

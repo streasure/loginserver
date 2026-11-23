@@ -50,10 +50,14 @@ func loadTestData(svc *AclService, store *fakeAclStore) {
 	defer store.mu.Unlock()
 	d := newAclData()
 	for _, row := range store.white {
-		applyIPEdge(d.white, &d.whitePrefix, row.IP, true)
+		if key, ok := aclAddrKey(row.IP); ok {
+			d.white[key] = struct{}{}
+		}
 	}
 	for _, row := range store.black {
-		applyIPEdge(d.black, &d.blackPrefix, row.IP, true)
+		if key, ok := aclAddrKey(row.IP); ok {
+			d.black[key] = struct{}{}
+		}
 	}
 	for _, row := range store.roles {
 		d.roles[row.RoleID] = struct{}{}
@@ -149,73 +153,29 @@ func TestAclIPNormalization(t *testing.T) {
 	}
 }
 
-// CIDR 黑白名单：网段条目匹配段内所有 IP，不匹配段外
-func TestAclCIDRBlacklistMatch(t *testing.T) {
+// CIDR 已移除：网段串在写路径/查询路径都不成立（ErrInvalidIP，不进快照、不命中）
+func TestAclRejectCIDREntry(t *testing.T) {
 	ctx := context.Background()
-	store := newFakeAclStore()
-	store.addBlack("10.0.0.0/8")
-	store.addBlack("192.168.1.100")
-	store.addWhite("10.1.2.3")
 	svc := newTestAclService()
-	loadTestData(svc, store)
+	loadTestData(svc, newFakeAclStore())
 
-	// 段内 IP → 命中黑名单
-	if hit, err := svc.IsBlacklistedIP(ctx, "10.255.255.255"); err != nil || !hit {
-		t.Errorf("10.255.255.255 in 10.0.0.0/8: hit=%v err=%v", hit, err)
+	// 写路径：网段串一律拒绝
+	if err := svc.AddBlackIP(ctx, "10.0.0.0/8", "", "t"); !errors.Is(err, dmodel.ErrInvalidIP) {
+		t.Errorf("AddBlackIP cidr err = %v, want ErrInvalidIP", err)
 	}
-	// 段外 IP → 不命中
-	if hit, err := svc.IsBlacklistedIP(ctx, "11.0.0.1"); err != nil || hit {
-		t.Errorf("11.0.0.1 not in 10.0.0.0/8: hit=%v err=%v", hit, err)
+	if err := svc.AddWhiteIP(ctx, "10.0.0.0/8", "", "t"); !errors.Is(err, dmodel.ErrInvalidIP) {
+		t.Errorf("AddWhiteIP cidr err = %v, want ErrInvalidIP", err)
 	}
-	// 纯 IP 精确条目仍生效
-	if hit, err := svc.IsBlacklistedIP(ctx, "192.168.1.100"); err != nil || !hit {
-		t.Errorf("exact ip should hit: hit=%v err=%v", hit, err)
+	if err := svc.RemoveBlackIP(ctx, "10.0.0.0/8", "t"); !errors.Is(err, dmodel.ErrInvalidIP) {
+		t.Errorf("RemoveBlackIP cidr err = %v, want ErrInvalidIP", err)
 	}
-	// 段内精确白名单优先（CheckLoginIP 白名单放行）
-	if err := svc.CheckLoginIP(ctx, "10.1.2.3"); err != nil {
-		t.Errorf("whitelist inside blacklisted cidr should pass, got %v", err)
-	}
-	// 段内非白名单 IP 被拦
-	if err := svc.CheckLoginIP(ctx, "10.9.9.9"); !errors.Is(err, ErrIPBlacklisted) {
-		t.Errorf("ip inside blacklisted cidr: got %v, want ErrIPBlacklisted", err)
-	}
-}
 
-// CIDR 白名单：网段放行
-func TestAclCIDRWhitelistMatch(t *testing.T) {
-	ctx := context.Background()
-	store := newFakeAclStore()
-	store.addWhite("172.16.0.0/12")
-	store.addBlack("172.16.0.5")
-	svc := newTestAclService()
-	loadTestData(svc, store)
-
-	// 段内 IP 白名单放行
-	if err := svc.CheckLoginIP(ctx, "172.31.255.254"); err != nil {
-		t.Errorf("ip in whitelisted cidr should pass, got %v", err)
+	// 查询路径：网段串与"网段内 IP"都不命中任何名单
+	if hit, err := svc.IsBlacklistedIP(ctx, "10.0.0.0/8"); err != nil || hit {
+		t.Errorf("cidr as query: hit=%v err=%v, want false/nil", hit, err)
 	}
-	// 白名单段内 + 命中黑名单精确条目 → 白名单优先放行
-	if err := svc.CheckLoginIP(ctx, "172.16.0.5"); err != nil {
-		t.Errorf("ip in white cidr with exact black should pass (white wins), got %v", err)
-	}
-}
-
-// CIDR apply 增删：add/remove 后快照即时生效（读己之写）
-func TestAclCIDRApply(t *testing.T) {
-	ctx := context.Background()
-	store := newFakeAclStore()
-	svc := newTestAclService()
-	loadTestData(svc, store)
-
-	// add CIDR
-	svc.applyBlackIP("203.0.113.0/24", true)
-	if hit, err := svc.IsBlacklistedIP(ctx, "203.0.113.50"); err != nil || !hit {
-		t.Errorf("after add cidr: hit=%v err=%v", hit, err)
-	}
-	// remove CIDR
-	svc.applyBlackIP("203.0.113.0/24", false)
-	if hit, err := svc.IsBlacklistedIP(ctx, "203.0.113.50"); err != nil || hit {
-		t.Errorf("after remove cidr: hit=%v err=%v, want false/nil", hit, err)
+	if hit, err := svc.IsBlacklistedIP(ctx, "10.255.255.255"); err != nil || hit {
+		t.Errorf("ip without entry: hit=%v err=%v, want false/nil", hit, err)
 	}
 }
 

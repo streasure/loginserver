@@ -24,7 +24,7 @@ const (
 	aclListMaxLimit     = 1000
 )
 
-// checkAdminIP 校验管理接口来源 IP 白名单（acl.adminIPs，精确 IP 或 CIDR），
+// checkAdminIP 校验管理接口来源 IP 白名单（acl.adminIPs，仅精确 IP），
 // 未命中写 403 并返回 false。来源取 c.ClientIP()（受 acl.trustedProxies 约束，
 // 空 = 只信 TCP 对端），X-Forwarded-For 伪造绕不过；白名单为空一律拒绝（fail-closed）。
 func checkAdminIP(c *gin.Context) bool {
@@ -90,7 +90,7 @@ func handleAdminList[T any](c *gin.Context, name string, fn func(ctx context.Con
 	c.JSON(http.StatusOK, uhttp.Success(rows))
 }
 
-// AddWhitelistIP 新增白名单 IP（支持纯 IP 与 CIDR）
+// AddWhitelistIP 新增白名单 IP（仅纯 IP）
 func AddWhitelistIP(c *gin.Context) {
 	handleAdminMutate(c, "add whitelist ip", func(ctx context.Context, req *dto.AclIPReq) error {
 		return service.GetAclService().AddWhiteIP(ctx, req.IP, req.Remark, req.Operator)
@@ -104,7 +104,7 @@ func DelWhitelistIP(c *gin.Context) {
 	})
 }
 
-// AddBlacklistIP 新增黑名单 IP（支持纯 IP 与 CIDR）：落库后 best-effort 踢在线连接
+// AddBlacklistIP 新增黑名单 IP（仅纯 IP）：落库后 best-effort 踢在线连接
 func AddBlacklistIP(c *gin.Context) {
 	handleAdminMutate(c, "add blacklist ip", func(ctx context.Context, req *dto.AclIPReq) error {
 		return service.GetAclService().AddBlackIP(ctx, req.IP, req.Remark, req.Operator)

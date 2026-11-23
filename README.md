@@ -42,7 +42,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 | `db.configs.<名>.host` / `dbname` / `uid` | 非空（至少一个实例） | 业务库；池参数 `maxIdleConns`/`maxOpenConns`/`maxIdleSeconds`/`maxLifeSeconds` 非负 |
 | `limits.loginTokenExpireSeconds` | >0（默认 `86400`） | loginToken 有效期（秒） |
 | `acl.cacheTtl` | >0（默认 `5m`） | 服务器列表 Redis 缓存 TTL |
-| `acl.adminIPs` | 非空（至少 1 条合法 IP/CIDR） | 管理接口来源 IP 白名单（HTTP 管理接口 + gRPC 管理类 RPC 共用），空 = 拒绝全部 |
+| `acl.adminIPs` | 非空（至少 1 条合法纯 IP） | 管理接口来源 IP 白名单（HTTP 管理接口 + gRPC 管理类 RPC 共用，仅精确 IP 不支持网段），空 = 拒绝全部 |
 | `sgate.internalToken` | 非空 | 封禁踢人 Kick RPC 内部鉴权，**必须与 sgate 侧 `kickInternalToken` 同值**，否则封禁踢人静默失效 |
 
 **可选项与默认值**（未配置即用默认，完整形态见 `config/loginserver.yaml` 行内注释）：
@@ -54,7 +54,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 | `perf.memoryLimitPercent` | `90` | 软内存上限 = 机器总内存 × 百分比；`0` 跳过 |
 | `load.cpuLimit` / `memLimit` / `cpuReject` / `memReject` | 全 `0` = 不启用 | 自适应准入软/硬边界（%），硬边界须大于软边界；`interval`/`sustain`/`cooldown`/`release`/`apiAddr` 有默认（`2s`/`3s`/`10s`/`5`/关闭） |
 | `etcd.leaseTTL` | `10s` | 注册租约时长 |
-| `acl.trustedProxies` | `[]` | 信任的反代 IP/CIDR（防 `X-Forwarded-For` 伪造）；**直连部署保持空**，部署在反代/SLB 之后必须配置，否则对端 IP 取到反代地址。管理接口白名单判定同样受它影响（反代场景见下） |
+| `acl.trustedProxies` | `[]` | 信任的反代 IP（仅精确 IP，防 `X-Forwarded-For` 伪造）；**直连部署保持空**，部署在反代/SLB 之后必须配置，否则对端 IP 取到反代地址。管理接口白名单判定同样受它影响（反代场景见下） |
 | `redis` 池/时长参数 | util 默认 | `readTimeout`/`writeTimeout`/`poolSize` 等，详见 util 文档 uredis 章节 |
 | `db` 池参数 | ugorm 默认 | `configs` 组织实例，详见 util 文档 ugorm 章节 |
 
@@ -75,7 +75,7 @@ mysql -h 127.0.0.1 -u root -proot < sql/create_database.sql
 mysql -h 127.0.0.1 -u root -proot < sql/create_tables.sql
 
 # 3. 改 config/loginserver.yaml：redis/db/etcd 连接信息 + acl.adminIPs 管理白名单
-#    （默认仅环回；跨机运维需追加运维机 IP/CIDR，如 ["127.0.0.1","::1","10.0.0.0/8"]）
+#    （默认仅环回；跨机运维需追加运维机真实 IP，如 ["127.0.0.1","::1","10.1.2.3"]，仅精确 IP 不支持网段）
 #    + sgate.internalToken（须与 sgate 配置同值，否则封禁踢人静默失效）
 
 # 4. 启动（构建 + 前台运行）
@@ -142,25 +142,25 @@ token 不匹配直接返回 `valid=false`。
 读写模型（进程内全量快照，无 Redis 依赖）：
 
 - 启动时从 MySQL 全量加载白/黑名单/封禁角色进内存快照，加载失败即启动失败；
-- 读路径查快照：纯 IP 进 exact 集合（O(1)），CIDR 进前缀切片（条目量小，线性扫）；
+- 读路径查快照：纯 IP 精确匹配（O(1)，不支持网段/CIDR）；
 - 写路径落库后即时应用增量到本地快照（写锁串行化，并发不丢更新）；
 - 多节点一致性依赖 MySQL 权威源 + 节点重启重新加载（写少读多，可接受短暂不同步）。
 
 ### 管理接口（HTTP）
 
 管理接口（ACL 增删查、会话列表，服务器列表除外）按**来源 IP 白名单**准入：对端地址须命中
-配置 `acl.adminIPs`（精确 IP 或 CIDR），未命中返回 403 + `code=1006`（source ip not allowed）。
+配置 `acl.adminIPs`（仅精确 IP），未命中返回 403 + `code=1006`（source ip not allowed）。
 判定取 `ClientIP()`（受 `acl.trustedProxies` 约束，空 = 只信 TCP 对端，`X-Forwarded-For`
 伪造绕不过）；白名单为空一律拒绝（fail-closed，启动校验必填）。增删直接写 MySQL 并同步应用本地快照。
 
 反代/SLB 后部署时对端是反代地址，两种配法二选一：白名单直接写反代 IP；或配好 `trustedProxies`
-后写真实客户端 IP/CIDR（运维机网段）。gRPC 侧管理类 RPC（当前 proto 未暴露，拦截器为未来
+后写真实客户端 IP（运维机各台真实 IP，仅精确匹配）。gRPC 侧管理类 RPC（当前 proto 未暴露，拦截器为未来
 新增 RPC 的默认护栏）同样按对端 IP 走 `acl.adminIPs`，`ValidateLoginToken`/
 `BatchValidateLoginTokens`/Health 在免准入白名单内，不受影响。
 
 | 方法 | 路径 | 请求体 | 说明 |
 |------|------|--------|------|
-| POST | `/api/v1/acl/whitelist` | `{"ip":"1.2.3.4","remark":"...","operator":"gm01"}` | 新增白名单 IP（operator 落库审计，可选；支持 CIDR） |
+| POST | `/api/v1/acl/whitelist` | `{"ip":"1.2.3.4","remark":"...","operator":"gm01"}` | 新增白名单 IP（operator 落库审计，可选；仅纯 IP，网段/CIDR 返回参数错误） |
 | DELETE | `/api/v1/acl/whitelist` | `{"ip":"1.2.3.4","operator":"gm01"}` | 删除白名单 IP（operator 仅审计日志） |
 | GET | `/api/v1/acl/whitelist` | `?limit=` | 白名单列表 |
 | POST | `/api/v1/acl/blacklist` | `{"ip":"1.2.3.4","remark":"...","operator":"gm01"}` | 新增黑名单 IP（落库后 best-effort 踢该 IP 在线连接） |
@@ -190,8 +190,8 @@ token 不匹配直接返回 `valid=false`。
 
 1. HTTP Admin 写 MySQL（权威）→ 应用本地快照；
 2. 按会话索引路由出持有目标连接的 sgate，逐台下发 Kick（每台 2s 超时，best-effort，
-   失败仅告警计数、不回滚封禁）；纯 IP 走 `sess:ip` 精确索引，CIDR 走 `sess:ip24`
-   前缀索引（/23 及更大 fallback 全量广播），账号走 `sess:acct`；
+   失败仅告警计数、不回滚封禁）；纯 IP 走 `sess:ip` 精确索引（索引缺失兜底全量下发），
+   账号走 `sess:acct`；
 3. sgate 经 etcd `SGATE:{zone}` 自注册，本服务经 `SgateClientPool` 按实例路由，
    连接携带 `x-internal-token` 鉴权。
 

@@ -25,14 +25,11 @@ var ErrIPBlacklisted = errors.New("ip blacklisted")
 var ErrRoleBanned = errors.New("role banned")
 
 // aclData 全量 ACL 内存快照（白名单/黑名单/封禁角色）。
-// IP 条目分两类：纯 IP 进 exact 集合（O(1) 查）；CIDR 进前缀切片（线性扫，
-// 条目量小——生产通常 <100——且前缀 Contains 为纯位运算，足够快）。
+// IP 条目一律为规范化纯 IP 键，精确匹配（O(1) 查；不支持网段/CIDR）。
 type aclData struct {
-	white       map[string]struct{}
-	black       map[string]struct{}
-	whitePrefix []netip.Prefix
-	blackPrefix []netip.Prefix
-	roles       map[string]struct{}
+	white map[string]struct{}
+	black map[string]struct{}
+	roles map[string]struct{}
 }
 
 func newAclData() *aclData {
@@ -51,8 +48,6 @@ func (d *aclData) clone() *aclData {
 	for k := range d.black {
 		n.black[k] = struct{}{}
 	}
-	n.whitePrefix = append(n.whitePrefix[:0], d.whitePrefix...)
-	n.blackPrefix = append(n.blackPrefix[:0], d.blackPrefix...)
 	for k := range d.roles {
 		n.roles[k] = struct{}{}
 	}
@@ -63,7 +58,7 @@ func (d *aclData) clone() *aclData {
 //
 // 极简架构（三层缓存：本地全量快照 → Redis per-key → MySQL）：
 //   - 启动时从 MySQL 全量加载快照（白/黑名单/封禁角色）
-//   - 读路径：快照查询（零存储依赖，O(1) exact + O(n) CIDR 前缀扫描）
+//   - 读路径：快照查询（零存储依赖，O(1) 纯 IP 精确匹配）
 //   - 写路径：MySQL 落库 → 本地快照即时应用（mu 串行化）→ 删除 Redis 缓存
 //   - 多节点同步：依赖 MySQL 权威源 + 节点重启重新加载（写少读多，可接受短暂不同步）
 //   - 删除机制：gen 版本广播、后台轮询、Redis 全量快照缓存
@@ -143,9 +138,9 @@ func (s *AclService) CheckRole(ctx context.Context, roleID string) error {
 	return nil
 }
 
-// IsWhitelistedIP 查询 IP 是否在白名单（快照读）。先精确查，再扫 CIDR 前缀。
+// IsWhitelistedIP 查询 IP 是否在白名单（快照读，纯 IP 精确匹配）。
 func (s *AclService) IsWhitelistedIP(ctx context.Context, ip string) (bool, error) {
-	addr, ok := parseAclAddr(ip)
+	key, ok := aclAddrKey(ip)
 	if !ok {
 		return false, nil
 	}
@@ -153,20 +148,13 @@ func (s *AclService) IsWhitelistedIP(ctx context.Context, ip string) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	if _, hit := d.white[addr.String()]; hit {
-		return true, nil
-	}
-	for _, p := range d.whitePrefix {
-		if p.Contains(addr) {
-			return true, nil
-		}
-	}
-	return false, nil
+	_, hit := d.white[key]
+	return hit, nil
 }
 
-// IsBlacklistedIP 查询 IP 是否在黑名单（快照读）。先精确查，再扫 CIDR 前缀。
+// IsBlacklistedIP 查询 IP 是否在黑名单（快照读，纯 IP 精确匹配）。
 func (s *AclService) IsBlacklistedIP(ctx context.Context, ip string) (bool, error) {
-	addr, ok := parseAclAddr(ip)
+	key, ok := aclAddrKey(ip)
 	if !ok {
 		return false, nil
 	}
@@ -174,15 +162,8 @@ func (s *AclService) IsBlacklistedIP(ctx context.Context, ip string) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	if _, hit := d.black[addr.String()]; hit {
-		return true, nil
-	}
-	for _, p := range d.blackPrefix {
-		if p.Contains(addr) {
-			return true, nil
-		}
-	}
-	return false, nil
+	_, hit := d.black[key]
+	return hit, nil
 }
 
 // IsRoleBanned 查询角色是否被封禁（快照读，零存储依赖）
@@ -213,7 +194,7 @@ func (s *AclService) ListBannedRoles(ctx context.Context, limit int) ([]dmodel.B
 	return dmodel.ListBannedRoles(ctx, limit)
 }
 
-// AddWhiteIP 写入白名单：落库后本地快照即时应用（支持纯 IP 与 CIDR）
+// AddWhiteIP 写入白名单（仅纯 IP）：落库后本地快照即时应用
 func (s *AclService) AddWhiteIP(ctx context.Context, ip, remark, operator string) error {
 	norm, ok := normalizeAclIP(ip)
 	if !ok {
@@ -227,7 +208,7 @@ func (s *AclService) AddWhiteIP(ctx context.Context, ip, remark, operator string
 	return nil
 }
 
-// RemoveWhiteIP 删除白名单：落库后本地快照即时应用（支持纯 IP 与 CIDR）
+// RemoveWhiteIP 删除白名单（仅纯 IP）：落库后本地快照即时应用
 func (s *AclService) RemoveWhiteIP(ctx context.Context, ip, operator string) error {
 	norm, ok := normalizeAclIP(ip)
 	if !ok {
@@ -241,7 +222,7 @@ func (s *AclService) RemoveWhiteIP(ctx context.Context, ip, operator string) err
 	return nil
 }
 
-// AddBlackIP 写入黑名单（支持纯 IP 与 CIDR）
+// AddBlackIP 写入黑名单（仅纯 IP）
 func (s *AclService) AddBlackIP(ctx context.Context, ip, remark, operator string) error {
 	norm, ok := normalizeAclIP(ip)
 	if !ok {
@@ -253,12 +234,11 @@ func (s *AclService) AddBlackIP(ctx context.Context, ip, remark, operator string
 	tlog.Info(ctx, "acl add blacklist ip:%s operator:%s", norm, operator)
 	s.applyBlackIP(norm, true)
 	// 先落权威库、再 best-effort 踢在线连接（2s 超时/台，失败不回滚）。
-	// CIDR 无法用 sess:ip:{exact} 索引路由，改为向全部已知 sgate 下发（每台本地前缀匹配）。
 	kickIPAfterBan(ctx, norm)
 	return nil
 }
 
-// RemoveBlackIP 删除黑名单（支持纯 IP 与 CIDR）
+// RemoveBlackIP 删除黑名单（仅纯 IP）
 func (s *AclService) RemoveBlackIP(ctx context.Context, ip, operator string) error {
 	norm, ok := normalizeAclIP(ip)
 	if !ok {
@@ -353,17 +333,17 @@ func (s *AclService) apply(mutate func(*aclData)) {
 	s.snap.Store(next)
 }
 
-// applyWhiteIP 白名单增删落地到本地快照（id 为规范化后的纯 IP 或 CIDR）
+// applyWhiteIP 白名单增删落地到本地快照（id 为规范化后的纯 IP）
 func (s *AclService) applyWhiteIP(id string, add bool) {
 	s.apply(func(d *aclData) {
-		applyIPEdge(d.white, &d.whitePrefix, id, add)
+		applyIPExact(d.white, id, add)
 	})
 }
 
 // applyBlackIP 黑名单增删落地到本地快照
 func (s *AclService) applyBlackIP(id string, add bool) {
 	s.apply(func(d *aclData) {
-		applyIPEdge(d.black, &d.blackPrefix, id, add)
+		applyIPExact(d.black, id, add)
 	})
 }
 
@@ -397,10 +377,20 @@ func (s *AclService) reload(ctx context.Context) error {
 	}
 	d := newAclData()
 	for _, row := range whiteRows {
-		applyIPEdge(d.white, &d.whitePrefix, row.IP, true)
+		key, ok := aclAddrKey(row.IP)
+		if !ok {
+			tlog.Warn(loaderCtx, "acl reload skip non-ip whitelist entry ip:%s", row.IP)
+			continue
+		}
+		d.white[key] = struct{}{}
 	}
 	for _, row := range blackRows {
-		applyIPEdge(d.black, &d.blackPrefix, row.IP, true)
+		key, ok := aclAddrKey(row.IP)
+		if !ok {
+			tlog.Warn(loaderCtx, "acl reload skip non-ip blacklist entry ip:%s", row.IP)
+			continue
+		}
+		d.black[key] = struct{}{}
 	}
 	for _, row := range roleRows {
 		d.roles[row.RoleID] = struct{}{}
@@ -409,7 +399,7 @@ func (s *AclService) reload(ctx context.Context) error {
 	return nil
 }
 
-// normalizeAclIP 规范化 IP 或 CIDR（委托 dmodel.NormalizeIP，单一实现）。
+// normalizeAclIP 规范化纯 IP（委托 dmodel.NormalizeIP，单一实现；网段/CIDR 非法）。
 // 非法返回 ok=false。
 func normalizeAclIP(ip string) (string, bool) {
 	norm, err := dmodel.NormalizeIP(ip)
@@ -419,48 +409,22 @@ func normalizeAclIP(ip string) (string, bool) {
 	return norm, true
 }
 
-// parseAclAddr 解析查询参数为 netip.Addr（仅接受纯 IP，CIDR 作为查询参数无意义）
-func parseAclAddr(ip string) (netip.Addr, bool) {
+// aclAddrKey 解析查询/入库参数为规范 IP 键（仅接受纯 IP；
+// 与 dmodel.NormalizeIP 同一 netip 口径，保证写入键与查询键等值匹配）。
+// 网段/CIDR/非法串返回 ok=false。
+func aclAddrKey(ip string) (string, bool) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
 	if err != nil {
-		return netip.Addr{}, false
+		return "", false
 	}
-	return addr, true
+	return addr.String(), true
 }
 
-// applyIPEdge IP 条目增删：纯 IP 进 exact 集合（O(1)），CIDR 进前缀切片。
-// reload（add=true）与写路径共用同一实现。
-func applyIPEdge(exact map[string]struct{}, prefixes *[]netip.Prefix, id string, add bool) {
-	if strings.Contains(id, "/") {
-		applyPrefix(prefixes, id, add)
-		return
-	}
+// applyIPExact 纯 IP 条目增删（reload 与写路径共用同一键口径）。
+func applyIPExact(exact map[string]struct{}, id string, add bool) {
 	if add {
 		exact[id] = struct{}{}
 	} else {
 		delete(exact, id)
 	}
-}
-
-// applyPrefix 前缀切片的增删（按 String() 精确匹配；生产条目量小，线性扫可接受）
-func applyPrefix(prefixes *[]netip.Prefix, id string, add bool) {
-	p, err := netip.ParsePrefix(id)
-	if err != nil {
-		return
-	}
-	if !add {
-		for i, existing := range *prefixes {
-			if existing.String() == p.String() {
-				*prefixes = append((*prefixes)[:i], (*prefixes)[i+1:]...)
-				return
-			}
-		}
-		return
-	}
-	for _, existing := range *prefixes {
-		if existing.String() == p.String() {
-			return // 已存在，幂等
-		}
-	}
-	*prefixes = append(*prefixes, p)
 }

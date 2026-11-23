@@ -259,22 +259,23 @@ redis:
 	}
 }
 
-// trustedProxies 合法 IP/CIDR 原样解析（经 ugin.WithTrustedProxies 供 gin 信任反代）
+// trustedProxies 仅接受合法纯 IP（经 ugin.WithTrustedProxies 供 gin 信任反代），
+// 网段/CIDR 一律在加载阶段拒绝
 func TestLoadAclTrustedProxies(t *testing.T) {
 	yaml := strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: ["127.0.0.1", "::1"]
-  trustedProxies: ["10.0.0.0/8", "192.168.1.1"]`, 1)
+  trustedProxies: ["192.168.1.1", "10.1.2.3"]`, 1)
 	if err := LoadConfig(writeTempConfig(t, yaml)); err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 	got := GetConfig().Acl.TrustedProxies
-	if len(got) != 2 || got[0] != "10.0.0.0/8" || got[1] != "192.168.1.1" {
-		t.Errorf("Acl.TrustedProxies = %v, want [10.0.0.0/8 192.168.1.1]", got)
+	if len(got) != 2 || got[0] != "192.168.1.1" || got[1] != "10.1.2.3" {
+		t.Errorf("Acl.TrustedProxies = %v, want [192.168.1.1 10.1.2.3]", got)
 	}
 }
 
-// trustedProxies 非法串在配置加载阶段早失败
+// trustedProxies 非法串（含网段/CIDR）在配置加载阶段早失败
 func TestLoadAclTrustedProxiesInvalid(t *testing.T) {
-	for _, bad := range []string{"not-an-ip", "10.0.0.0/8/8"} {
+	for _, bad := range []string{"not-an-ip", "10.0.0.0/8"} {
 		yaml := strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, fmt.Sprintf(`  adminIPs: ["127.0.0.1", "::1"]
   trustedProxies: [%q]`, bad), 1)
 		if err := LoadConfig(writeTempConfig(t, yaml)); err == nil {
@@ -283,7 +284,7 @@ func TestLoadAclTrustedProxiesInvalid(t *testing.T) {
 	}
 }
 
-// 管理接口 IP 白名单必填且每项须为合法 IP/CIDR（缺失/空/非法条目启动即失败）
+// 管理接口 IP 白名单必填且每项须为合法纯 IP（缺失/空/非法/网段条目启动即失败）
 func TestLoadAdminIPsRequired(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -292,6 +293,7 @@ func TestLoadAdminIPsRequired(t *testing.T) {
 		{"missing", strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, "", 1)},
 		{"empty", strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: []`, 1)},
 		{"invalid entry", strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: ["not-an-ip"]`, 1)},
+		{"cidr entry", strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: ["10.0.0.0/8"]`, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := LoadConfig(writeTempConfig(t, tc.yaml)); err == nil {

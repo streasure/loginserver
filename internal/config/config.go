@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/streasure/protocol/enums"
-	"github.com/streasure/util/netutil"
 	"github.com/streasure/util/uconfig"
 	"github.com/streasure/util/udiscovery"
 	"github.com/streasure/util/uetcd"
@@ -71,16 +70,17 @@ type LimitInfo struct {
 // 服务器列表读写 Redis per-key 缓存，cacheTtl 为该缓存的 TTL。
 type AclConfig struct {
 	CacheTtl time.Duration `yaml:"cacheTtl" default:"5m"`
-	// AdminIPs 管理接口来源 IP/CIDR 白名单（HTTP 管理接口与 gRPC 管理类 RPC 共用）：
-	// 仅对端地址命中白名单才放行，空 = 拒绝全部（fail-closed，启动校验必填）。
-	// 来源经 c.ClientIP()（gin，受 trustedProxies 约束）取真实对端，XFF 伪造绕不过。
+	// AdminIPs 管理接口来源 IP 白名单（HTTP 管理接口与 gRPC 管理类 RPC 共用，
+	// 仅精确 IP，不支持网段）：仅对端地址命中白名单才放行，空 = 拒绝全部
+	// （fail-closed，启动校验必填）。来源经 c.ClientIP()（gin，受 trustedProxies
+	// 约束）取真实对端，XFF 伪造绕不过。
 	AdminIPs []string `yaml:"adminIPs"`
-	// TrustedProxies 信任的反代 IP/CIDR（经 ugin.WithTrustedProxies 接入 gin）：
+	// TrustedProxies 信任的反代 IP（仅精确 IP，经 ugin.WithTrustedProxies 接入 gin）：
 	// 空 = 只信 TCP 对端，防 X-Forwarded-For 伪造；部署在反代/SLB 之后时必须配置
 	TrustedProxies []string `yaml:"trustedProxies"`
 }
 
-// AdminIPAllowed 判断来源 IP 是否命中管理接口白名单（精确 IP 或 CIDR 包含，
+// AdminIPAllowed 判断来源 IP 是否命中管理接口白名单（精确 IP 匹配，
 // IPv4-mapped IPv6 先 Unmap 归一）。白名单为空一律 false（fail-closed）。
 func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 	if len(a.AdminIPs) == 0 || !ip.IsValid() {
@@ -88,7 +88,7 @@ func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 	}
 	ip = ip.Unmap()
 	for _, entry := range a.AdminIPs {
-		if p, err := netutil.ParseIPOrPrefix(entry); err == nil && p.Contains(ip) {
+		if addr, err := netip.ParseAddr(entry); err == nil && addr.Unmap() == ip {
 			return true
 		}
 	}
@@ -157,11 +157,11 @@ func validate(cfg *Config) error {
 		return errors.New("acl.cacheTtl must be positive")
 	}
 	if len(cfg.Acl.AdminIPs) == 0 {
-		return errors.New("acl.adminIPs is required (at least one IP/CIDR, e.g. 127.0.0.1)")
+		return errors.New("acl.adminIPs is required (at least one IP, e.g. 127.0.0.1)")
 	}
 	for _, ip := range cfg.Acl.AdminIPs {
-		if _, err := netutil.ParseIPOrPrefix(ip); err != nil {
-			return fmt.Errorf("acl.adminIPs %q is not a valid IP/CIDR", ip)
+		if _, err := netip.ParseAddr(ip); err != nil {
+			return fmt.Errorf("acl.adminIPs %q is not a valid IP", ip)
 		}
 	}
 	// sgate.internalToken 是封禁踢人链路（KickIP/KickAccounts）的内部鉴权凭据：
@@ -170,8 +170,8 @@ func validate(cfg *Config) error {
 		return errors.New("sgate.internalToken is required")
 	}
 	for _, proxy := range cfg.Acl.TrustedProxies {
-		if _, err := netutil.ParseIPOrPrefix(proxy); err != nil {
-			return fmt.Errorf("acl.trustedProxies %q is not a valid IP/CIDR", proxy)
+		if _, err := netip.ParseAddr(proxy); err != nil {
+			return fmt.Errorf("acl.trustedProxies %q is not a valid IP", proxy)
 		}
 	}
 	return nil

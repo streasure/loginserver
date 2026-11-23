@@ -74,8 +74,8 @@ db:
 # ACL 黑白名单/封禁角色：缓存版本号（gen）token 与管理接口配置
 acl:
   cacheTtl: 5m          # 服务器列表 Redis 缓存 TTL
-  adminIPs: ["127.0.0.1", "::1"]   # 管理接口来源 IP/CIDR 白名单（HTTP 管理接口 + gRPC 管理类 RPC）：仅命中对端可调用，空=拒绝全部；反代后需含反代地址或真实客户端网段
-  trustedProxies: []    # 信任的反代 IP/CIDR（防 X-Forwarded-For 伪造）；直连部署保持空，反代后配置如 ["10.0.0.0/8"]
+  adminIPs: ["127.0.0.1", "::1"]   # 管理接口来源 IP 白名单（仅精确 IP，HTTP 管理接口 + gRPC 管理类 RPC）：仅命中对端可调用，空=拒绝全部；反代后需含反代地址或运维机真实 IP
+  trustedProxies: []    # 信任的反代 IP（仅精确 IP，防 X-Forwarded-For 伪造）；直连部署保持空，反代后配置如 ["192.168.1.100"]
 
 # loginserver → sgate Kick 联动（单向 Kick 模型：封禁落库后下发踢人 RPC）
 sgate:

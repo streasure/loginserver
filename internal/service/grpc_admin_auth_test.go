@@ -19,7 +19,7 @@ func peerCtx(ip string) context.Context {
 
 func TestAdminAuthUnaryInterceptor(t *testing.T) {
 	old := config.GetConfig().Acl.AdminIPs
-	config.GetConfig().Acl.AdminIPs = []string{"127.0.0.1", "10.0.0.0/8"}
+	config.GetConfig().Acl.AdminIPs = []string{"127.0.0.1", "10.20.30.40"}
 	defer func() { config.GetConfig().Acl.AdminIPs = old }()
 
 	handler := func(ctx context.Context, req any) (any, error) { return "ok", nil }
@@ -35,12 +35,15 @@ func TestAdminAuthUnaryInterceptor(t *testing.T) {
 		t.Error("non-allowlisted peer should be rejected")
 	}
 
-	// 精确 IP / CIDR 命中 → 放行
+	// 精确 IP 命中 → 放行；同网段非精确对端 → 拒绝（CIDR 不再是合法条目）
 	for _, ip := range []string{"127.0.0.1", "10.20.30.40"} {
 		v, err := AdminAuthUnaryInterceptor(peerCtx(ip), nil, info, handler)
 		if err != nil || v != "ok" {
 			t.Errorf("allowlisted peer %s: v=%v err=%v", ip, v, err)
 		}
+	}
+	if _, err := AdminAuthUnaryInterceptor(peerCtx("10.20.30.41"), nil, info, handler); err == nil {
+		t.Error("same-subnet non-exact peer should be rejected")
 	}
 
 	// 开放方法（登录校验/健康检查）无对端信息也放行

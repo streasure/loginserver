@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/streasure/loginserver/internal/config"
@@ -74,19 +73,11 @@ func kickSgateAccounts(ctx context.Context, sgateID string, accountIDs []string,
 	return ack.GetKickedCount(), nil
 }
 
-// kickIPAfterBan 封禁 IP 后 best-effort 踢人。
-// 纯 IP：用 sess:ip:{exact} 会话索引路由到持有该 IP 连接的 sgate，
-//
-//	索引缺失/查询失败时兜底全量下发（每台本地匹配）。
-//
-// CIDR：优先 sess:ip24 前缀索引精确路由（/24 及更小）；
-//
-//	/23 及更大网段或 IPv6 → 向全部已知 sgate 下发（每台本地前缀匹配）。
-//
+// kickIPAfterBan 封禁 IP 后 best-effort 踢人：用 sess:ip:{exact} 会话索引路由到
+// 持有该 IP 连接的 sgate，索引缺失/查询失败时兜底全量下发（每台本地精确匹配）。
 // 权威库已落库，失败仅告警计数、不回滚。
 func kickIPAfterBan(ctx context.Context, ip string) (kicked int) {
 	// 未注册/未发现任何 sgate（未配发现、或对端全离线）：跳过会话查询与下发。
-	// 全量清单一次取定，同一笔封禁内各分支共用（避免分支间快照漂移）
 	all := sgateKick.IDs()
 	if len(all) == 0 {
 		return 0
@@ -94,28 +85,14 @@ func kickIPAfterBan(ctx context.Context, ip string) (kicked int) {
 	// 踢人链路不绑定调用方生命周期：admin/gRPC 请求取消或短 deadline
 	// 不应掐断循环内后续 sgate 的 Kick（每台 2s 超时各自独立）
 	base := context.WithoutCancel(ctx)
-	var sgates []string
-	if isCIDR(ip) {
-		routed, needAll, err := rmodel.SessionSgatesByCIDR(base, ip)
-		if err != nil {
-			tlog.Warn(base, "kickAfterBan cidr route failed ip:%s err:%v", ip, err)
-		}
-		if needAll || len(routed) == 0 {
-			sgates = all
-		} else {
-			sgates = routed
-		}
-	} else {
-		var err error
-		sgates, err = rmodel.SessionSgatesByIP(base, ip)
-		if err != nil {
-			tlog.Warn(base, "kickAfterBan session lookup failed ip:%s err:%v", ip, err)
-		}
-		// 索引缺失/查询失败时兜底全量下发（无该 IP 连接的 sgate 本地匹配为 0，安全），
-		// 与 CIDR 分支的全量下发语义对齐，避免"封禁落库成功但一台不踢"
-		if len(sgates) == 0 {
-			sgates = all
-		}
+	sgates, err := rmodel.SessionSgatesByIP(base, ip)
+	if err != nil {
+		tlog.Warn(base, "kickAfterBan session lookup failed ip:%s err:%v", ip, err)
+	}
+	// 索引缺失/查询失败时兜底全量下发（无该 IP 连接的 sgate 本地匹配为 0，安全），
+	// 避免"封禁落库成功但一台不踢"
+	if len(sgates) == 0 {
+		sgates = all
 	}
 	for _, sgateID := range sgates {
 		cctx, cancel := context.WithTimeout(base, kickTimeout)
@@ -128,14 +105,9 @@ func kickIPAfterBan(ctx context.Context, ip string) (kicked int) {
 		kicked += int(n)
 	}
 	if len(sgates) > 0 {
-		tlog.Info(base, "kickAfterBan done ip:%s sgates:%d kicked:%d cidr:%v", ip, len(sgates), kicked, isCIDR(ip))
+		tlog.Info(base, "kickAfterBan done ip:%s sgates:%d kicked:%d", ip, len(sgates), kicked)
 	}
 	return kicked
-}
-
-// isCIDR 判断字符串是否为 CIDR 形态（含 '/'）
-func isCIDR(s string) bool {
-	return strings.Contains(s, "/")
 }
 
 // kickAccountAfterBan 封禁账号后 best-effort 踢人：会话缓存解析涉及的 sgate，

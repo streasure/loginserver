@@ -17,7 +17,7 @@ sgate 退化为纯执行器（暴露 Kick gRPC，本地查表踢连接）；**�
 ## 2. 会话索引（Redis，仅 loginserver 读写）
 
 **写入点**：sgate LoginGate 过门校验调用 gRPC `ValidateLoginToken` 时携带
-`sgate_id/conn_id/client_ip`；loginserver 校验通过后同步写四键（best-effort，写失败
+`sgate_id/conn_id/client_ip`；loginserver 校验通过后同步写三键（best-effort，写失败
 仅告警不阻断校验；BatchValidate 复用同消息但不带上下文，天然跳过）。
 索引只是踢人路由，不是在线凭证：
 
@@ -26,9 +26,7 @@ sgate 退化为纯执行器（暴露 Kick gRPC，本地查表踢连接）；**�
 | `sess:conn:{sgateId}:{connId}` | hash | `{account_id, ip, login_at}` | 24h |
 | `sess:acct:{accountId}` | set | 成员 `{sgateId}:{connId}` | 24h |
 | `sess:ip:{ip}` | set | 成员 `{sgateId}:{connId}` | 24h |
-| `sess:ip24:{a.b.c.0/24}` | set | 成员 `{sgateId}:{connId}` | 24h |
 
-- `sess:ip24` 仅 IPv4 写入（CIDR 踢人路由用）；IPv6 无该键
 - 无主动清理：连接关闭不删除索引，靠 TTL 24h 自然过期收敛（踢人路由可能含少量死条目，
   无效 Kick 对已关闭连接无副作用）；超长在线（>24h）踢不中由 BatchValidate 周期安全网兜底
 
@@ -43,10 +41,9 @@ POST /api/v1/acl/blacklist | /api/v1/acl/banned-role
 3. best-effort 踢人（每台 sgate 2s 超时，失败不回滚）：
    a. 路由：
       纯 IP  → SMEMBERS sess:ip:{exact} 解析 sgateId 去重
-      CIDR   → sess:ip24 前缀键并集展开（/24 及更小精确路由；
-               /23 及更大或 IPv6 → 向全部已知 sgate 下发，各台本地前缀匹配）
+               （索引缺失/查询失败 → 向全部已知 sgate 下发，各台本地精确匹配）
       账号   → SMEMBERS sess:acct 解析 sgateId 去重
-   b. 逐台 KickIP(ip / CIDR) / KickAccounts([accountId...])，
+   b. 逐台 KickIP(ip) / KickAccounts([accountId...])，
       sgate 本地查表踢连接并回计数
 4. 响应带 kicked/missed 统计
 ```
@@ -73,7 +70,7 @@ Login HTTP 成功 → 玩家过 sgate 登录门之间存在极小封禁窗口，
 ## 4. ACL 读写模型（进程内全量快照）
 
 - 启动时从 MySQL 全量加载白/黑名单/封禁角色进内存快照（失败即启动失败）
-- 读路径查快照：纯 IP 进 exact 集合（O(1)），CIDR 进前缀切片（条目量小，线性扫）
+- 读路径查快照：纯 IP 精确匹配（O(1)，不支持网段/CIDR）
 - 写路径落库后即时应用增量（写锁串行化，并发不丢更新）
 - 多节点一致性依赖 MySQL 权威源 + 节点重启收敛（写少读多，可接受短暂不同步）
 
@@ -87,7 +84,7 @@ Login HTTP 成功 → 玩家过 sgate 登录门之间存在极小封禁窗口，
 
 ## 6. 反代真实客户端 IP
 
-- **WS（HTTP 握手）**：`trustedProxies`（IP/CIDR 列表）命中时从 `X-Real-IP`
+- **WS（HTTP 握手）**：`trustedProxies`（精确 IP 列表）命中时从 `X-Real-IP`
   （优先）/`X-Forwarded-For`（最左项）解析真实 IP
 - **TCP（无 HTTP 头）**：sgate 侧 `proxyProtocol` 开关，首包解析 PROXY protocol v1
 - 均默认关闭；开启前需确认反代拓扑
