@@ -56,12 +56,16 @@ func (d *aclData) clone() *aclData {
 
 // AclService 黑白名单/封禁角色/服务器列表服务。
 //
-// 极简架构（三层缓存：本地全量快照 → Redis per-key → MySQL）：
-//   - 启动时从 MySQL 全量加载快照（白/黑名单/封禁角色）
-//   - 读路径：快照查询（零存储依赖，O(1) 纯 IP 精确匹配）
-//   - 写路径：MySQL 落库 → 本地快照即时应用（mu 串行化）→ 删除 Redis 缓存
-//   - 多节点同步：依赖 MySQL 权威源 + 节点重启重新加载（写少读多，可接受短暂不同步）
-//   - 删除机制：gen 版本广播、后台轮询、Redis 全量快照缓存
+// ACL（白/黑名单/封禁角色）读写模型——进程内全量快照，不设 Redis/回源读层：
+//   - 启动时从 MySQL 全量加载快照（白/黑名单/封禁角色），加载失败即启动失败（fail-fast）
+//   - 读路径：快照查询（零存储依赖，O(1) 纯 IP 精确匹配）；MySQL 抖动不阻断登录/校验
+//   - 写路径：MySQL 落库 → 本地快照即时应用（mu 串行化，本节点立即生效）
+//   - 多节点同步：依赖 MySQL 权威源 + 节点重启重新加载（写少读多，可接受短暂不同步）。
+//     当前无 gen 版本号轮询/写后广播，跨节点新鲜度以对端重启为界——如需收敛加速，
+//     正解是事件驱动触发已有 reload()（保持读路径本地），而非把读改成回源
+//
+// 服务器列表（servers）单独一层：Redis per-key 缓存（redisTTL）优先，
+// miss 经 sf singleflight 合并回源 MySQL。
 type AclService struct {
 	component.BaseComponent
 	snap     atomic.Pointer[aclData] // 全量快照（写路径原子替换）
