@@ -3,7 +3,12 @@ package dmodel
 import (
 	"context"
 	"time"
+
+	"github.com/streasure/util/ugorm/dao"
 )
+
+// serverInfoDAO 服务器信息表 DAO（BaseDao 零可变状态，单例并发安全）
+var serverInfoDAO = dao.NewBaseDao[ServerInfo]("server_info")
 
 // ServerInfo 服务器信息（表 server_info）
 type ServerInfo struct {
@@ -27,9 +32,5 @@ func ListServers(ctx context.Context) ([]ServerInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	var list []ServerInfo
-	if err := db.WithContext(ctx).Order("sort asc, id asc").Find(&list).Error; err != nil {
-		return nil, err
-	}
-	return list, nil
+	return serverInfoDAO.LoadMulti(ctx, db, dao.Order("sort asc, id asc"))
 }

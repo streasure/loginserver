@@ -8,6 +8,7 @@ import (
 
 	"github.com/streasure/util/netutil"
 	"github.com/streasure/util/ugorm"
+	"github.com/streasure/util/ugorm/dao"
 	"gorm.io/gorm"
 )
 
@@ -22,4 +23,13 @@ var ErrInvalidRoleID = errors.New("invalid role id")
 
 func getDB(ctx context.Context) (*gorm.DB, error) {
 	return ugorm.GetDbContext(ctx, dbKey)
+}
+
+// listScopes 列表通用排序/分页 scope（id 升序；limit<=0 不加 Limit）
+func listScopes(limit int) []dao.Scope {
+	scopes := []dao.Scope{dao.Order("id ASC")}
+	if limit > 0 {
+		scopes = append(scopes, dao.Limit(limit))
+	}
+	return scopes
 }

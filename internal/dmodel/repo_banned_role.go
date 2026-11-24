@@ -4,8 +4,11 @@ import (
 	"context"
 	"time"
 
-	"gorm.io/gorm/clause"
+	"github.com/streasure/util/ugorm/dao"
 )
+
+// bannedRoleDAO 封禁角色表 DAO（BaseDao 零可变状态，单例并发安全）
+var bannedRoleDAO = dao.NewBaseDao[BannedRole]("banned_role")
 
 // BannedRole 封禁角色（表 banned_role），roleID 为登录 accountId
 type BannedRole struct {
@@ -28,10 +31,9 @@ func AddBannedRole(ctx context.Context, roleID, reason, operator string) error {
 	if err != nil {
 		return err
 	}
-	return db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "role_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"reason", "operator"}),
-	}).Create(&BannedRole{RoleID: roleID, Reason: reason, Operator: operator}).Error
+	_, err = bannedRoleDAO.Upsert(ctx, db, &BannedRole{RoleID: roleID, Reason: reason, Operator: operator},
+		[]string{"role_id"}, []string{"reason", "operator"})
+	return err
 }
 
 // DelBannedRole 解除角色封禁，返回影响行数
@@ -43,8 +45,7 @@ func DelBannedRole(ctx context.Context, roleID string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	res := db.WithContext(ctx).Where("role_id = ?", roleID).Delete(&BannedRole{})
-	return res.RowsAffected, res.Error
+	return bannedRoleDAO.Delete(ctx, db, dao.Eq("role_id", roleID))
 }
 
 // ListBannedRoles 封禁角色列表（按 id 升序；limit<=0 不限制；管理列表接口与 ACL 快照全量加载共用）
@@ -53,13 +54,5 @@ func ListBannedRoles(ctx context.Context, limit int) ([]BannedRole, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := db.WithContext(ctx).Order("id ASC")
-	if limit > 0 {
-		q = q.Limit(limit)
-	}
-	var rows []BannedRole
-	if err := q.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return rows, nil
+	return bannedRoleDAO.LoadMulti(ctx, db, listScopes(limit)...)
 }

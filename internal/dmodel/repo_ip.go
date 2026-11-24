@@ -6,7 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm/clause"
+	"github.com/streasure/util/ugorm/dao"
+)
+
+// 包级 DAO：BaseDao 零可变状态，单例并发安全（表名绑定见各 TableName）。
+var (
+	whitelistDAO = dao.NewBaseDao[WhitelistIP]("whitelist_ip")
+	blacklistDAO = dao.NewBaseDao[BlacklistIP]("blacklist_ip")
 )
 
 // WhitelistIP 白名单 IP（表 whitelist_ip）
@@ -53,10 +59,9 @@ func AddWhitelistIP(ctx context.Context, ip, remark, operator string) error {
 	if err != nil {
 		return err
 	}
-	return db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "ip"}},
-		DoUpdates: clause.AssignmentColumns([]string{"remark", "operator"}),
-	}).Create(&WhitelistIP{IP: ip, Remark: remark, Operator: operator}).Error
+	_, err = whitelistDAO.Upsert(ctx, db, &WhitelistIP{IP: ip, Remark: remark, Operator: operator},
+		[]string{"ip"}, []string{"remark", "operator"})
+	return err
 }
 
 // DelWhitelistIP 删除白名单 IP，返回影响行数
@@ -69,8 +74,7 @@ func DelWhitelistIP(ctx context.Context, ip string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	res := db.WithContext(ctx).Where("ip = ?", ip).Delete(&WhitelistIP{})
-	return res.RowsAffected, res.Error
+	return whitelistDAO.Delete(ctx, db, dao.Eq("ip", ip))
 }
 
 // AddBlacklistIP 新增黑名单 IP（按 ip 唯一键 upsert，重复提交更新备注与操作者）
@@ -83,10 +87,9 @@ func AddBlacklistIP(ctx context.Context, ip, remark, operator string) error {
 	if err != nil {
 		return err
 	}
-	return db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "ip"}},
-		DoUpdates: clause.AssignmentColumns([]string{"remark", "operator"}),
-	}).Create(&BlacklistIP{IP: ip, Remark: remark, Operator: operator}).Error
+	_, err = blacklistDAO.Upsert(ctx, db, &BlacklistIP{IP: ip, Remark: remark, Operator: operator},
+		[]string{"ip"}, []string{"remark", "operator"})
+	return err
 }
 
 // DelBlacklistIP 删除黑名单 IP，返回影响行数
@@ -99,8 +102,7 @@ func DelBlacklistIP(ctx context.Context, ip string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	res := db.WithContext(ctx).Where("ip = ?", ip).Delete(&BlacklistIP{})
-	return res.RowsAffected, res.Error
+	return blacklistDAO.Delete(ctx, db, dao.Eq("ip", ip))
 }
 
 // ListWhitelistIP 白名单列表（按 id 升序；limit<=0 不限制；管理列表接口与 ACL 快照全量加载共用）
@@ -109,15 +111,7 @@ func ListWhitelistIP(ctx context.Context, limit int) ([]WhitelistIP, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := db.WithContext(ctx).Order("id ASC")
-	if limit > 0 {
-		q = q.Limit(limit)
-	}
-	var rows []WhitelistIP
-	if err := q.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return rows, nil
+	return whitelistDAO.LoadMulti(ctx, db, listScopes(limit)...)
 }
 
 // ListBlacklistIP 黑名单列表（按 id 升序；limit<=0 不限制）
@@ -126,13 +120,5 @@ func ListBlacklistIP(ctx context.Context, limit int) ([]BlacklistIP, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := db.WithContext(ctx).Order("id ASC")
-	if limit > 0 {
-		q = q.Limit(limit)
-	}
-	var rows []BlacklistIP
-	if err := q.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return rows, nil
+	return blacklistDAO.LoadMulti(ctx, db, listScopes(limit)...)
 }
