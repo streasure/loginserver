@@ -181,8 +181,8 @@ token 不匹配直接返回 `valid=false`。
 
 | RPC | 说明 |
 |-----|------|
-| `ValidateLoginToken` | 单次校验 loginToken（sgate LoginGate 过门时调）。携带会话上下文（`sgate_id/conn_id/client_ip`）时写入 Redis 踢人路由索引（TTL 24h），并记录 `last_login_server:{accountId}`（30 天 TTL，供登录 UI 推荐最近登录服务器）；封禁角色在此拦截 |
-| `BatchValidateLoginTokens` | 批量校验（sgate 周期安全网，`loginValidation.batchInterval`）。一次 MGET 预取合并回源，单条失败按 invalid 处理 |
+| `ValidateLoginToken` | 单次校验 loginToken（sgate LoginGate 过门时调）。携带会话上下文（`sgate_id/conn_id/client_ip`）时写入 Redis 踢人路由索引（TTL 24h），并记录 `last_login_server:{accountId}`（30 天 TTL，供登录 UI 推荐最近登录服务器）；封禁角色在此拦截，`client_ip` 非空时先过 IP 黑名单（命中即拒、不碰 Redis，快照故障 fail-closed） |
+| `BatchValidateLoginTokens` | 批量校验（sgate 周期安全网，`loginValidation.batchInterval`）。一次 MGET 预取合并回源，单条失败按 invalid 处理；items 带 `client_ip`，IP 封禁同被周期兜底（踢失败的会话至多一个 batchInterval 后被重校验踢出） |
 
 ### 封禁踢人（单向 Kick 模型）
 

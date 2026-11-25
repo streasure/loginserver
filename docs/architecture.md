@@ -59,13 +59,17 @@ POST /api/v1/acl/blacklist | /api/v1/acl/banned-role
 
 - **Login HTTP**（绑定账号后按 accountId 查快照）——权威拦截，命中不发 token
 - **gRPC ValidateLoginToken**（sgate 过门时调，读同一快照）——封禁后已登录会话
-  的重校验立即失效
+  的重校验立即失效；携带 `client_ip` 时先查 IP 黑名单（命中即拒、不碰 Redis，
+  快照故障 fail-closed）
 
 ### 3.4 周期安全网（BatchValidateLoginTokens）
 
 Login HTTP 成功 → 玩家过 sgate 登录门之间存在极小封禁窗口，且会话索引 TTL 过期后
 踢不中。sgate 登录成功后留存 loginKey，每 `batchInterval`（默认 60s）分批
 （`batchSize`，默认 200）重校验全部在线会话，失效/被封禁的本地踢下线，收口上述窗口。
+items 携带 `client_ip`，**IP 黑名单同为周期兜底对象**：封禁 IP 时若一次性 Kick
+全部失败（sgate 短暂离线等），会话至多一个 `batchInterval` 后被重校验踢出，
+无需等玩家重连。
 
 ## 4. ACL 读写模型（进程内全量快照）
 

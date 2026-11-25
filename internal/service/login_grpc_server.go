@@ -24,14 +24,15 @@ func (h *LoginServer) ValidateLoginToken(
 	ctx context.Context,
 	req *loginproto.ValidateLoginTokenReq,
 ) (*loginproto.ValidateLoginTokenAck, error) {
-	valid, err := GetLoginService().ValidateLoginToken(ctx, req.GetAccountId(), req.GetLoginToken())
+	valid, err := GetLoginService().ValidateLoginTokenWithIP(ctx, req.GetAccountId(), req.GetLoginToken(), req.GetClientIp())
 	if err != nil {
 		tlog.Error(ctx, "grpc ValidateLoginToken failed accountId:%s err:%v", req.GetAccountId(), err)
 		return nil, status.Error(codes.Internal, "validate login token failed")
 	}
 
 	// 会话索引（单向 Kick 模型）：sgate 过门校验携带会话上下文时写三键缓存；
-	// best-effort，写失败不影响校验结果。BatchValidate 复用本消息但不带上下文，天然跳过
+	// best-effort，写失败不影响校验结果。BatchValidate 只带 client_ip（IP 黑名单
+	// 检测用）、无 sgate/conn 上下文，天然跳过会话写入
 	if valid && req.GetSgateId() != "" && req.GetConnId() != "" {
 		if err := rmodel.WriteSession(ctx, req.GetSgateId(), req.GetConnId(), req.GetAccountId(), req.GetClientIp()); err != nil {
 			tlog.Warn(ctx, "write session cache failed accountId:%s sgate:%s conn:%s err:%v",
@@ -71,7 +72,8 @@ func (h *LoginServer) BatchValidateLoginTokens(
 	}
 	GetLoginService().PrefetchLoginTokens(ctx, ids)
 	for i, item := range items {
-		v, err := GetLoginService().ValidateLoginToken(ctx, item.GetAccountId(), item.GetLoginToken())
+		// 带 client_ip 的 item（sgate 新版）追加 IP 黑名单周期兜底；空 ip 行为不变
+		v, err := GetLoginService().ValidateLoginTokenWithIP(ctx, item.GetAccountId(), item.GetLoginToken(), item.GetClientIp())
 		if err != nil {
 			tlog.Error(ctx, "grpc BatchValidateLoginTokens item failed accountId:%s err:%v", item.GetAccountId(), err)
 			v = false

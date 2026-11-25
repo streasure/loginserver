@@ -103,6 +103,24 @@ func (s *LoginService) ValidateLoginToken(ctx context.Context, accountId, loginT
 	return true, nil
 }
 
+// ValidateLoginTokenWithIP 在 ValidateLoginToken 基础上按需追加客户端 IP 黑名单检测：
+// clientIP 为空时行为与 ValidateLoginToken 完全一致（无上下文调用方不受影响）。
+// IP 检测置于 token 校验之前：快照 O(1) 命中即拒、不碰 Redis（封禁 IP 的暴力尝试短路）；
+// 快照故障 fail-closed，与角色封禁同口径。sgate LoginGate 过门与周期 BatchValidate
+// 均走本方法——封禁 IP 时踢失败的会话由周期重校验收口，无需等玩家重连。
+func (s *LoginService) ValidateLoginTokenWithIP(ctx context.Context, accountId, loginToken, clientIP string) (bool, error) {
+	if clientIP != "" {
+		if err := GetAclService().CheckLoginIP(ctx, clientIP); err != nil {
+			if errors.Is(err, ErrIPBlacklisted) {
+				tlog.Warn(ctx, "validate blocked, ip:%s blacklisted account:%s", clientIP, accountId)
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	return s.ValidateLoginToken(ctx, accountId, loginToken)
+}
+
 // tokenValid 校验 loginToken 是否与存储值一致（进程内缓存优先，miss 回源 redis）
 func (s *LoginService) tokenValid(ctx context.Context, accountId, loginToken string) (bool, error) {
 	if stored, ok := s.cachedToken(accountId); ok {
