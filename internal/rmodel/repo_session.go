@@ -13,8 +13,17 @@ import (
 //	sess:acct:{accountId}         set  成员 {sgateId}:{connId}
 //	sess:ip:{ip}                  set  成员 {sgateId}:{connId}
 //
-// 由 loginserver 在 ValidateLoginToken 校验通过（sgate 携带会话上下文）时写入；
-// 无主动清理，连接关闭后靠 TTL 自然过期收敛（无效 Kick 对已关闭连接无副作用）。
+// 由 loginserver 在 ValidateLoginToken 校验通过（sgate 携带会话上下文）时写入。
+// 清理语义（无主动清理，但并非「都靠 TTL 自然过期」）：
+//   - conn hash 每连接写一次、不续期，24h 后自然过期；
+//   - acct/ip 集合每次登录 SAdd+Expire 同时执行——活跃账号/活跃 NAT IP 的
+//     TTL 持续续期、成员（{sgateId}:{connId} 每连接唯一）只增不减，单调增长
+//     至该账号/IP 停止登录 24h 后才整体过期（断连无 SREM：sgate 不反向通知，
+//     设计取舍）。量级 = 生命周期累计登录数，踢人 SMEMBERS 随之变慢；
+//   - 死条目/已关闭连接的无效 Kick 无副作用；超长在线由 BatchValidate 兜底；
+//   - 正解（未实施）：acct/ip 改 ZSET(score=login_at)，踢人前
+//     ZREMRANGEBYSCORE 裁掉过期成员，无需断连通知。
+//
 // 封禁时 SMEMBERS 解析 sgateId 去重后下发 Kick（纯 IP 精确索引，不支持网段）。
 const sessionCacheTTL = 24 * time.Hour
 

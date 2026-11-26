@@ -27,8 +27,14 @@ sgate 退化为纯执行器（暴露 Kick gRPC，本地查表踢连接）；**�
 | `sess:acct:{accountId}` | set | 成员 `{sgateId}:{connId}` | 24h |
 | `sess:ip:{ip}` | set | 成员 `{sgateId}:{connId}` | 24h |
 
-- 无主动清理：连接关闭不删除索引，靠 TTL 24h 自然过期收敛（踢人路由可能含少量死条目，
-  无效 Kick 对已关闭连接无副作用）；超长在线（>24h）踢不中由 BatchValidate 周期安全网兜底
+- 清理语义：连接关闭不删除索引（sgate 不反向通知，设计取舍），但并非都靠 TTL
+  自然过期——`sess:conn` hash 每连接写一次、不续期，24h 自然过期；`sess:acct`/
+  `sess:ip` 集合**每次登录 SAdd+Expire 同时执行**：活跃账号/活跃 NAT IP 的 TTL
+  持续续期、成员（每连接唯一）**只增不减单调增长**，直至该账号/IP 停止登录 24h
+  后整体过期（量级 = 生命周期累计登录数，踢人 SMEMBERS 随之变慢）。已知取舍，
+  正解为 ZSET(score=login_at) + 踢人前裁剪过期成员（未排期）。死条目/无效 Kick
+  对已关闭连接无副作用；超长在线（>24h conn hash 过期后）踢不中由 BatchValidate
+  周期安全网兜底
 
 ## 3. 封禁链路
 
@@ -99,7 +105,7 @@ items 携带 `client_ip`，**IP 黑名单同为周期兜底对象**：封禁 IP 
 |---|---|
 | 无 TTL 临时封禁 | 仅永久封禁入权威库 |
 | 无 Bind/Unbind 双向 RPC | 会话索引写入点在 ValidateLoginToken，反向绑定冗余 |
-| 会话索引无主动清理 | TTL 自然过期 + BatchValidate 兜底，避免 sgate 反向依赖 |
+| 会话索引无主动清理 | 连接关闭不通知（避免 sgate 反向依赖）；conn hash 24h 自然过期，acct/ip 集合随活跃登录续期且成员只增不减（详见 §2），BatchValidate 兜底踢漏 |
 | 无全局 Session 中心服务 | Redis 四键已满足路由需求，独立服务运维面收益不成比例 |
 | Kick 无可靠投递层 | 最终一致场景（登录校验 + BatchValidate 兜底），可靠性层复杂度不成比例 |
 | ACL 无跨节点广播 | 写少读多，MySQL 权威 + 重启收敛足够 |

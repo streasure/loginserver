@@ -196,7 +196,8 @@ token 不匹配直接返回 `valid=false`。
    连接携带 `x-internal-token` 鉴权。
 
 sgate 不反向调用本服务、不存封禁数据；会话索引由 `ValidateLoginToken` 写入，
-连接关闭不主动清理，靠 TTL 24h 自然过期。整体设计见 `docs/architecture.md`。
+连接关闭不主动清理（conn hash 24h 自然过期；acct/ip 集合随活跃登录续期、成员
+只增不减，已知取舍见 `docs/architecture.md` §2）。整体设计见 `docs/architecture.md`。
 
 ## 压测
 
