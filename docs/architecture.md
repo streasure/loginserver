@@ -67,6 +67,9 @@ POST /api/v1/acl/blacklist | /api/v1/acl/banned-role
 - **gRPC ValidateLoginToken**（sgate 过门时调，读同一快照）——封禁后已登录会话
   的重校验立即失效；携带 `client_ip` 时先查 IP 黑名单（命中即拒、不碰 Redis，
   快照故障 fail-closed）
+- **信任前提**：`/api/v1/login` 不做平台验签（openId+ptId 客户端直传即建号发
+  token）、无 per-IP 登录限速——须部署在平台鉴权之后或内网/反代 ACL 内，
+  公网暴露需外部前置限速（见 README 登录检测段）
 
 ### 3.4 周期安全网（BatchValidateLoginTokens）
 
@@ -109,3 +112,4 @@ items 携带 `client_ip`，**IP 黑名单同为周期兜底对象**：封禁 IP 
 | 无全局 Session 中心服务 | Redis 四键已满足路由需求，独立服务运维面收益不成比例 |
 | Kick 无可靠投递层 | 最终一致场景（登录校验 + BatchValidate 兜底），可靠性层复杂度不成比例 |
 | ACL 无跨节点广播 | 写少读多，MySQL 权威 + 重启收敛足够 |
+| 无平台验签与 per-IP 登录限速 | 登录接口假定处于信任边界内（README「信任前提」）；公网可达需网关/SLB 前置限速或接入平台票据验签，未实施 |

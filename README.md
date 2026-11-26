@@ -128,7 +128,13 @@ mysql -h 127.0.0.1 -u root -proot < sql/create_tables.sql
 
 ## 黑白名单 / 封禁角色（ACL）
 
-登录 `/api/v1/login` 每次执行两段检测：
+登录 `/api/v1/login` **信任前提**：`openId`/`ptId` 由客户端直传，服务端不做平台验签
+（无第三方票据集成），知道他人 openId 即可以其身份换取 loginToken；且无 per-IP
+登录限速（仅 uload 整机 CPU/内存准入）。因此该接口必须部署在**平台鉴权之后**，或
+收敛于**内网/反代 ACL** 内（配合 `acl.trustedProxies`），端口不对公网暴露；公网可达
+场景需在网关/SLB 前置 per-IP 限速（本服务未实施）。
+
+每次执行两段检测：
 
 1. **IP 黑白名单**（绑定账号前，按对端 IP）：白名单放行并跳过黑名单检查，命中黑名单返回
    `code=1004`（ip blocked）；
