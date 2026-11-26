@@ -113,3 +113,17 @@ items 携带 `client_ip`，**IP 黑名单同为周期兜底对象**：封禁 IP 
 | Kick 无可靠投递层 | 最终一致场景（登录校验 + BatchValidate 兜底），可靠性层复杂度不成比例 |
 | ACL 无跨节点广播 | 写少读多，MySQL 权威 + 重启收敛足够 |
 | 无平台验签与 per-IP 登录限速 | 登录接口假定处于信任边界内（README「信任前提」）；公网可达需网关/SLB 前置限速或接入平台票据验签，未实施 |
+
+## 8. 故障模式
+
+启动期一律 fail-fast（组件 Init 失败即退出，不带病运行）；运行期按安全优先收敛：
+影响校验权威的故障 fail-closed，best-effort 路径仅告警不阻断。
+
+| 故障 | 启动期 | 运行期 |
+|---|---|---|
+| Redis 不可达 | uredis Init 逐客户端 Ping，失败即退出 | 登录面核心依赖全断：账号绑定（`bind account failed`）与 token 签发（`generate login token failed`）拒绝，新登录不可用；gRPC 校验回 Internal → sgate fail-closed 拒新登录；BatchValidate 逐条回源失败按 invalid（进程内 token 缓存仅 `ValidateTokenCacheTtl` 默认 1s，几乎立即失效）→ **一个 batchInterval 内全量在线会话被踢下线**（fail-closed，恢复后重登）；会话索引/最近登录写入仅告警 |
+| MySQL 不可达 | gorm.Open 拨号失败即退出；ACL 快照全量加载失败即退出 | ACL 读不受影响（内存快照、无周期回源，多节点一致性 = MySQL 权威 + 重启收敛）；管理接口写库失败报错（权威未变）；服务器列表缓存未命中时查询失败；登录主路径（绑定/token/校验）全在 Redis，不受影响 |
+| etcd 不可达 | 注册/发现建池失败即退出（`RegisterSgateClients`，发现不可用即启动失败） | 封禁踢人按最后已知发现快照路由，实例上下线不可见时 Kick 失败仅告警（封禁权威在 MySQL 不受影响，漏踢由 BatchValidate 兜底） |
+| loginserver 不可达（进程宕机/重启中） | — | 新登录 fail-closed 拒绝（sgate 无连接或 gRPC 失败一律拒，`login.go` 注释明示）；BatchValidate RPC **整体失败按 `rpcFailed` 跳过、不踢**（只有回包逐条 invalid 才踢），在线会话保持在线直至恢复；封禁下发 best-effort 失败仅告警 |
+| ACL 快照查询故障 | 加载失败即退出 | 登录 IP/角色检测与 gRPC 校验 fail-closed（拒绝），与命中封禁同口径 |
+| 整机过载（uload 越界） | — | loginserver 进入 limp（丢弃/拒绝请求），sgate 侧调用失败按 fail-closed 拒绝登录流量；边界恢复后自愈 |

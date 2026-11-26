@@ -64,7 +64,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 
 ### Linux 部署
 
-前置依赖：Go（构建）、MySQL 8、Redis、etcd。
+前置依赖：Go（构建）、MySQL 8、Redis、etcd。各依赖启动期 fail-fast、运行期故障行为见 `docs/architecture.md` §8 故障模式。
 
 ```bash
 # 1. 构建
