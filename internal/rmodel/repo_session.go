@@ -2,29 +2,33 @@ package rmodel
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // 会话缓存（踢人路由索引，单向 Kick 模型）：
 //
 //	sess:conn:{sgateId}:{connId} hash  {account_id, ip, login_at}
-//	sess:acct:{accountId}         set  成员 {sgateId}:{connId}
-//	sess:ip:{ip}                  set  成员 {sgateId}:{connId}
+//	sess:acct:{accountId}         zset  成员 {sgateId}:{connId}，score = login_at（unix 秒）
+//	sess:ip:{ip}                  zset  同上
 //
 // 由 loginserver 在 ValidateLoginToken 校验通过（sgate 携带会话上下文）时写入。
 // 清理语义（无主动清理，但并非「都靠 TTL 自然过期」）：
 //   - conn hash 每连接写一次、不续期，24h 后自然过期；
-//   - acct/ip 集合每次登录 SAdd+Expire 同时执行——活跃账号/活跃 NAT IP 的
-//     TTL 持续续期、成员（{sgateId}:{connId} 每连接唯一）只增不减，单调增长
-//     至该账号/IP 停止登录 24h 后才整体过期（断连无 SREM：sgate 不反向通知，
-//     设计取舍）。量级 = 生命周期累计登录数，踢人 SMEMBERS 随之变慢；
-//   - 死条目/已关闭连接的无效 Kick 无副作用；超长在线由 BatchValidate 兜底；
-//   - 正解（未实施）：acct/ip 改 ZSET(score=login_at)，踢人前
-//     ZREMRANGEBYSCORE 裁掉过期成员，无需断连通知。
+//   - acct/ip 为 zset：每次登录 ZAdd（更新 score）+ ZRemRangeByScore 裁掉 score
+//     早于 24h 的成员 + Expire 续期 24h——成员只覆盖「最近 24h 内登录过」的会话，
+//     活跃账号/活跃 NAT IP 的集合不再单调增长；停止登录 24h 后整键过期；
+//   - 超 24h 长在线会话会被裁出索引（与 conn hash 24h 过期同口径）：死条目与
+//     无效 Kick 无副作用，漏踢由 BatchValidate 周期安全网兜底；
+//   - 升级前的旧版 set 键：ZAdd 报 WRONGTYPE，删键重写一次（旧索引条目丢失至
+//     该会话下次登录重建，同样由 BatchValidate 兜底）；
+//   - 断连无 ZREM：sgate 不反向通知（设计取舍）。
 //
-// 封禁时 SMEMBERS 解析 sgateId 去重后下发 Kick（纯 IP 精确索引，不支持网段）。
+// 封禁时 ZRANGE 解析 sgateId 去重后下发 Kick（纯 IP 精确索引，不支持网段）。
 const sessionCacheTTL = 24 * time.Hour
 
 func sessionConnKey(sgateID, connID string) string {
@@ -45,6 +49,8 @@ func sessionMember(sgateID, connID string) string {
 }
 
 // WriteSession 写入会话缓存（pipeline 原子提交，TTL 24h）。
+// acct/ip 为 zset：ZAdd 记 score=login_at + ZRemRangeByScore 裁掉 24h 窗口外
+// 成员（活跃索引有界），Expire 续期；旧版 set 键 WRONGTYPE 时删键重写一次。
 // 失败不影响登录主流程（调用方 best-effort 记日志）。
 func WriteSession(ctx context.Context, sgateID, connID, accountID, ip string) error {
 	if sgateID == "" || connID == "" || accountID == "" {
@@ -60,30 +66,59 @@ func WriteSession(ctx context.Context, sgateID, connID, accountID, ip string) er
 	acctKey := sessionAcctKey(accountID)
 	ipKey := sessionIPKey(ip)
 
-	pipe := rdb.TxPipeline()
-	pipe.HSet(ctx, connKey,
-		"account_id", accountID,
-		"ip", ip,
-		"login_at", strconv.FormatInt(time.Now().Unix(), 10),
-	)
-	pipe.Expire(ctx, connKey, sessionCacheTTL)
-	if ip != "" {
-		pipe.SAdd(ctx, ipKey, member)
-		pipe.Expire(ctx, ipKey, sessionCacheTTL)
+	now := time.Now()
+	loginAt := strconv.FormatInt(now.Unix(), 10)
+	score := float64(now.Unix())
+	// 裁剪阈值：score 早于 24h 的成员（与 conn hash 过期同口径）
+	cutoff := strconv.FormatInt(now.Add(-sessionCacheTTL).Unix(), 10)
+
+	write := func() error {
+		pipe := rdb.TxPipeline()
+		pipe.HSet(ctx, connKey,
+			"account_id", accountID,
+			"ip", ip,
+			"login_at", loginAt,
+		)
+		pipe.Expire(ctx, connKey, sessionCacheTTL)
+		if ip != "" {
+			pipe.ZAdd(ctx, ipKey, redis.Z{Score: score, Member: member})
+			pipe.ZRemRangeByScore(ctx, ipKey, "-inf", cutoff)
+			pipe.Expire(ctx, ipKey, sessionCacheTTL)
+		}
+		pipe.ZAdd(ctx, acctKey, redis.Z{Score: score, Member: member})
+		pipe.ZRemRangeByScore(ctx, acctKey, "-inf", cutoff)
+		pipe.Expire(ctx, acctKey, sessionCacheTTL)
+		_, err := pipe.Exec(ctx)
+		return err
 	}
-	pipe.SAdd(ctx, acctKey, member)
-	pipe.Expire(ctx, acctKey, sessionCacheTTL)
-	_, err = pipe.Exec(ctx)
+
+	err = write()
+	if err != nil && isWrongTypeError(err) {
+		// 旧版 set 索引迁移（升级前部署遗留）：删旧键重写一次，见头注释
+		keys := []string{acctKey}
+		if ip != "" {
+			keys = append(keys, ipKey)
+		}
+		if _, derr := rdb.Del(ctx, keys...).Result(); derr != nil {
+			return fmt.Errorf("migrate legacy session index: %w (write: %v)", derr, err)
+		}
+		err = write()
+	}
 	return err
 }
 
-// sessionSgates 从集合成员解析去重后的 sgateId 列表（成员格式 {sgateId}:{connId}）。
+// isWrongTypeError 识别 Redis WRONGTYPE（旧版 set 键与 zset 写入冲突）。
+func isWrongTypeError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "WRONGTYPE")
+}
+
+// sessionSgates 从 zset 成员解析去重后的 sgateId 列表（成员格式 {sgateId}:{connId}）。
 func sessionSgates(ctx context.Context, key string) ([]string, error) {
 	rdb, err := GetRedisClient()
 	if err != nil {
 		return nil, err
 	}
-	members, err := rdb.SMembers(ctx, key).Result()
+	members, err := rdb.ZRange(ctx, key, 0, -1).Result()
 	if err != nil {
 		return nil, err
 	}

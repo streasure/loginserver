@@ -24,17 +24,18 @@ sgate 退化为纯执行器（暴露 Kick gRPC，本地查表踢连接）；**�
 | 键 | 类型 | 值/成员 | TTL |
 |---|---|---|---|
 | `sess:conn:{sgateId}:{connId}` | hash | `{account_id, ip, login_at}` | 24h |
-| `sess:acct:{accountId}` | set | 成员 `{sgateId}:{connId}` | 24h |
-| `sess:ip:{ip}` | set | 成员 `{sgateId}:{connId}` | 24h |
+| `sess:acct:{accountId}` | zset（score=login_at） | 成员 `{sgateId}:{connId}` | 24h |
+| `sess:ip:{ip}` | zset（score=login_at） | 成员 `{sgateId}:{connId}` | 24h |
 
 - 清理语义：连接关闭不删除索引（sgate 不反向通知，设计取舍），但并非都靠 TTL
   自然过期——`sess:conn` hash 每连接写一次、不续期，24h 自然过期；`sess:acct`/
-  `sess:ip` 集合**每次登录 SAdd+Expire 同时执行**：活跃账号/活跃 NAT IP 的 TTL
-  持续续期、成员（每连接唯一）**只增不减单调增长**，直至该账号/IP 停止登录 24h
-  后整体过期（量级 = 生命周期累计登录数，踢人 SMEMBERS 随之变慢）。已知取舍，
-  正解为 ZSET(score=login_at) + 踢人前裁剪过期成员（未排期）。死条目/无效 Kick
-  对已关闭连接无副作用；超长在线（>24h conn hash 过期后）踢不中由 BatchValidate
-  周期安全网兜底
+  `sess:ip` 为 **zset（score=login_at）**：每次登录 `ZAdd`（更新 score）+
+  `ZRemRangeByScore` 裁掉 score 早于 24h 的成员 + `Expire` 续期 24h——成员只
+  覆盖「最近 24h 内登录过」的会话，活跃账号/活跃 NAT IP 的集合**不再单调增长**；
+  停止登录 24h 后整键过期。超 24h 长在线会话被裁出索引（与 conn hash 过期同
+  口径），死条目/无效 Kick 无副作用、漏踢由 BatchValidate 周期安全网兜底；
+  升级前的旧版 set 键 `ZAdd` 报 WRONGTYPE 时删键重写（旧条目丢失至该会话下次
+  登录重建，同由 BatchValidate 兜底）
 
 ## 3. 封禁链路
 
@@ -46,9 +47,9 @@ POST /api/v1/acl/blacklist | /api/v1/acl/banned-role
 2. 应用本地快照（本节点立即生效）
 3. best-effort 踢人（每台 sgate 2s 超时，失败不回滚）：
    a. 路由：
-      纯 IP  → SMEMBERS sess:ip:{exact} 解析 sgateId 去重
+      纯 IP  → ZRANGE sess:ip:{exact} 解析 sgateId 去重
                （索引缺失/查询失败 → 向全部已知 sgate 下发，各台本地精确匹配）
-      账号   → SMEMBERS sess:acct 解析 sgateId 去重
+      账号   → ZRANGE sess:acct 解析 sgateId 去重
    b. 逐台 KickIP(ip) / KickAccounts([accountId...])，
       sgate 本地查表踢连接并回计数
 4. 响应带 kicked/missed 统计
@@ -108,7 +109,7 @@ items 携带 `client_ip`，**IP 黑名单同为周期兜底对象**：封禁 IP 
 |---|---|
 | 无 TTL 临时封禁 | 仅永久封禁入权威库 |
 | 无 Bind/Unbind 双向 RPC | 会话索引写入点在 ValidateLoginToken，反向绑定冗余 |
-| 会话索引无主动清理 | 连接关闭不通知（避免 sgate 反向依赖）；conn hash 24h 自然过期，acct/ip 集合随活跃登录续期且成员只增不减（详见 §2），BatchValidate 兜底踢漏 |
+| 会话索引无主动清理 | 连接关闭不通知（避免 sgate 反向依赖）；conn hash 24h 自然过期，acct/ip zset 每次登录裁剪 24h 窗口外成员（详见 §2），BatchValidate 兜底踢漏 |
 | 无全局 Session 中心服务 | Redis 四键已满足路由需求，独立服务运维面收益不成比例 |
 | Kick 无可靠投递层 | 最终一致场景（登录校验 + BatchValidate 兜底），可靠性层复杂度不成比例 |
 | ACL 无跨节点广播 | 写少读多，MySQL 权威 + 重启收敛足够 |
