@@ -9,4 +9,5 @@ const (
 	CodeRoleBanned        = 1005 // 角色被封禁
 	CodeUnauthorized      = 1006 // 管理接口准入失败（来源 IP 不在白名单）
 	CodeAclFailed         = 1007 // 黑白名单/封禁检测或增删失败
+	CodeLoginRateLimited  = 1008 // 登录接口单 IP 限速（HTTP 429）
 )

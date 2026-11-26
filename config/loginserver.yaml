@@ -36,6 +36,7 @@ etcd:
 limits:
   loginTokenExpireSeconds: 86400
   validateTokenCacheTtl: "1s"   # token 校验的进程内缓存窗口，0s 禁用；token 撤销生效延迟上界为该值
+  loginRatePerIP: 30            # /api/v1/login 单 IP 10s 窗口内最多次数，0=关闭（防单源刷号，超限 HTTP 429；压测配置须置 0）
 
 # 运行时性能调优（进程启动时应用一次）
 perf:

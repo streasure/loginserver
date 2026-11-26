@@ -63,6 +63,10 @@ type Ports struct {
 type LimitInfo struct {
 	LoginTokenExpireSeconds int64  `default:"86400"`
 	ValidateTokenCacheTtl   string `default:"1s"`
+	// LoginRatePerIP /api/v1/login 单 IP 固定窗口（10s）内允许的请求数，0 = 关闭。
+	// 进程内计数且有界（超容量先清过期窗口、仍满整表清零，防随机源 IP 打爆计数表）；
+	// 超限回 HTTP 429（code 1008）。压测配置须置 0（压测机单 IP 高频打 login）
+	LoginRatePerIP int `yaml:"loginRatePerIP" default:"30"`
 }
 
 // AclConfig ACL（黑白名单/封禁角色）与服务器列表配置。

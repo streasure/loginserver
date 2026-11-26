@@ -33,6 +33,18 @@ func bindJSON[T any](c *gin.Context, req *T) bool {
 
 func Login(c *gin.Context) {
 	ctx := c.Request.Context()
+	clientIP := c.ClientIP()
+
+	// 单 IP 限速（先于 bind/ACL，最省）：超限 429 拒绝，防单源刷号建号；
+	// 每 IP 每窗口仅首拒告警（lim.max 构造后只读）
+	lim := currentLoginRateLimiter()
+	if allowed, firstReject := lim.allow(clientIP); !allowed {
+		if firstReject {
+			tlog.Warn(ctx, "login rate limited ip:%s max:%d window:%s", clientIP, lim.max, loginRateWindow)
+		}
+		c.JSON(http.StatusTooManyRequests, uhttp.Failure(dto.CodeLoginRateLimited, "login rate limited"))
+		return
+	}
 
 	var loginReq dto.LoginReq
 	if !bindJSON(c, &loginReq) {
@@ -40,7 +52,6 @@ func Login(c *gin.Context) {
 	}
 
 	// 登录前 IP 黑白名单检测：白名单放行（跳过黑名单），命中黑名单直接拒绝
-	clientIP := c.ClientIP()
 	if err := service.GetAclService().CheckLoginIP(ctx, clientIP); err != nil {
 		if errors.Is(err, service.ErrIPBlacklisted) {
 			tlog.Warn(ctx, "login blocked, ip:%s in blacklist openId:%s", clientIP, loginReq.OpenId)

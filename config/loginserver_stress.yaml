@@ -36,6 +36,7 @@ etcd:
 limits:
   loginTokenExpireSeconds: 86400
   validateTokenCacheTtl: "1s"
+  loginRatePerIP: 0             # 压测关闭：压测机单 IP 高频打 login，限速会误伤
 
 # 运行时性能调优（进程启动时应用一次）
 perf:

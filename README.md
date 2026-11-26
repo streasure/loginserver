@@ -50,6 +50,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `limits.validateTokenCacheTtl` | `1s` | token 校验进程内缓存窗口；`0s` 禁用，撤销生效延迟上界 = 该值 |
+| `limits.loginRatePerIP` | `30`（10s 窗口） | `/api/v1/login` 单 IP 限速，`0` 关闭（压测配置须置 0）；超限 HTTP 429 + `code=1008` |
 | `perf.gcPercent` | `100` | GOGC 等效值；`0` 跳过。yaml 推荐 `300`（本机压测吞吐最优） |
 | `perf.memoryLimitPercent` | `90` | 软内存上限 = 机器总内存 × 百分比；`0` 跳过 |
 | `load.cpuLimit` / `memLimit` / `cpuReject` / `memReject` | 全 `0` = 不启用 | 自适应准入软/硬边界（%），硬边界须大于软边界；`interval`/`sustain`/`cooldown`/`release`/`apiAddr` 有默认（`2s`/`3s`/`10s`/`5`/关闭） |
@@ -129,10 +130,12 @@ mysql -h 127.0.0.1 -u root -proot < sql/create_tables.sql
 ## 黑白名单 / 封禁角色（ACL）
 
 登录 `/api/v1/login` **信任前提**：`openId`/`ptId` 由客户端直传，服务端不做平台验签
-（无第三方票据集成），知道他人 openId 即可以其身份换取 loginToken；且无 per-IP
-登录限速（仅 uload 整机 CPU/内存准入）。因此该接口必须部署在**平台鉴权之后**，或
-收敛于**内网/反代 ACL** 内（配合 `acl.trustedProxies`），端口不对公网暴露；公网可达
-场景需在网关/SLB 前置 per-IP 限速（本服务未实施）。
+（无第三方票据集成），知道他人 openId 即可以其身份换取 loginToken。因此该接口必须
+部署在**平台鉴权之后**，或收敛于**内网/反代 ACL** 内（配合 `acl.trustedProxies`），
+端口不对公网暴露。
+接口带**单 IP 限速**兜底防单源刷号（`limits.loginRatePerIP`，默认 30 次/10s，0=关闭；
+超限 HTTP 429 + `code=1008`，进程内有界计数，压测配置置 0 防误伤）；公网可达场景仍
+建议网关/SLB 前置限速，并接入平台票据验签（需外部凭证，本服务未做）。
 
 每次执行两段检测：
 

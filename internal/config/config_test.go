@@ -72,6 +72,28 @@ func writeTempConfig(t *testing.T, content string) string {
 	return path
 }
 
+// TestLoadLoginRatePerIP limits.loginRatePerIP 缺失回落默认 30；显式 0 不被
+// default 覆盖（压测配置关闭限速的依据，见 uconfig「显式值优先」语义）
+func TestLoadLoginRatePerIP(t *testing.T) {
+	if err := LoadConfig(writeTempConfig(t, baseYaml)); err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if got := GetConfig().Limits.LoginRatePerIP; got != 30 {
+		t.Errorf("default LoginRatePerIP = %d, want 30", got)
+	}
+
+	// headYaml 已含 limits 段，注入显式 0（避免重复键）
+	yaml := strings.Replace(baseYaml,
+		"  validateTokenCacheTtl: \"1s\"",
+		"  validateTokenCacheTtl: \"1s\"\n  loginRatePerIP: 0", 1)
+	if err := LoadConfig(writeTempConfig(t, yaml)); err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if got := GetConfig().Limits.LoginRatePerIP; got != 0 {
+		t.Errorf("explicit LoginRatePerIP = %d, want 0 (default must not override)", got)
+	}
+}
+
 // 显式配置的 redis 段应原样解析到 uredis.Config（实例连接信息 + 连接池/超时参数）
 func TestLoadRedisPoolConfigExplicit(t *testing.T) {
 	yaml := headYaml + `

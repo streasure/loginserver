@@ -69,8 +69,13 @@ POST /api/v1/acl/blacklist | /api/v1/acl/banned-role
   的重校验立即失效；携带 `client_ip` 时先查 IP 黑名单（命中即拒、不碰 Redis，
   快照故障 fail-closed）
 - **信任前提**：`/api/v1/login` 不做平台验签（openId+ptId 客户端直传即建号发
-  token）、无 per-IP 登录限速——须部署在平台鉴权之后或内网/反代 ACL 内，
-  公网暴露需外部前置限速（见 README 登录检测段）
+  token）——须部署在平台鉴权之后或内网/反代 ACL 内（见 README 登录检测段）；
+  平台票据验签需外部凭证，未实施
+- **per-IP 登录限速**：`/api/v1/login` 进程内按来源 IP 固定窗口限速
+  （`limits.loginRatePerIP`，默认 30 次/10s，0=关闭），超限 HTTP 429（code 1008）；
+  计数表有界（8192：先清过期窗口、仍满整表清零），来源 `ClientIP()`（受
+  `acl.trustedProxies` 约束，XFF 伪造绕不过）；每 IP 每窗口仅首拒告警防刷屏；
+  压测配置置 0（压测机单 IP 高频）；gRPC 校验与 validate 接口不在限速面内
 
 ### 3.4 周期安全网（BatchValidateLoginTokens）
 
@@ -113,7 +118,7 @@ items 携带 `client_ip`，**IP 黑名单同为周期兜底对象**：封禁 IP 
 | 无全局 Session 中心服务 | Redis 四键已满足路由需求，独立服务运维面收益不成比例 |
 | Kick 无可靠投递层 | 最终一致场景（登录校验 + BatchValidate 兜底），可靠性层复杂度不成比例 |
 | ACL 无跨节点广播 | 写少读多，MySQL 权威 + 重启收敛足够 |
-| 无平台验签与 per-IP 登录限速 | 登录接口假定处于信任边界内（README「信任前提」）；公网可达需网关/SLB 前置限速或接入平台票据验签，未实施 |
+| 无平台验签 | 登录接口假定处于信任边界内（README「信任前提」）；per-IP 登录限速已实施（§3.3），公网可达仍需接入平台票据验签（需外部凭证，未实施）或多源场景网关/SLB 前置限速 |
 
 ## 8. 故障模式
 
