@@ -18,23 +18,30 @@ import (
 )
 
 // LoginService 登录业务逻辑（loginToken 签发/校验 + 账号绑定）。
+// 配置与 ACL 依赖由组合根显式下发（NewLoginService），无包级全局态。
 type LoginService struct {
+	cfg   *config.Config // Limits：token 有效期 / 校验缓存窗口
+	acl   *AclService    // 封禁检测（IP 黑白名单 / 封禁角色）
+	repo  *rmodel.Repo   // Redis 数据访问（键前缀由配置注入）
 	sf    singleflight.Group
 	once  sync.Once
 	cache *timewindow.Cache[string, string] // loginToken 进程内缓存（两代时间窗口），nil = 禁用
 }
 
-var loginService = &LoginService{}
-
-func GetLoginService() *LoginService {
-	return loginService
+// NewLoginService 构造登录服务（cfg 与 ACL 服务由组合根显式下发）
+func NewLoginService(cfg *config.Config, acl *AclService) *LoginService {
+	return &LoginService{
+		cfg:  cfg,
+		acl:  acl,
+		repo: rmodel.NewRepo(cfg.ServiceKey),
+	}
 }
 
 // initCache 懒初始化 token 进程内缓存（配置在启动时已加载完成，首次校验时解析一次）。
 // ValidateTokenCacheTtl 未配置或非法时缓存禁用（cache 保持 nil）。
 func (s *LoginService) initCache() {
 	s.once.Do(func() {
-		ttl := config.GetConfig().Limits.ValidateTokenCacheTtl
+		ttl := s.cfg.Limits.ValidateTokenCacheTtl
 		if ttl == "" {
 			return // 未配置：缓存禁用
 		}
@@ -72,8 +79,8 @@ func (s *LoginService) setCachedToken(accountId, token string) {
 func (s *LoginService) GenerateLoginToken(ctx context.Context, accountId string) (string, error) {
 	loginToken := uuid.NewUUID()
 
-	expireSec := config.GetConfig().Limits.LoginTokenExpireSeconds
-	if err := rmodel.SetLoginToken(ctx, accountId, loginToken, expireSec); err != nil {
+	expireSec := s.cfg.Limits.LoginTokenExpireSeconds
+	if err := s.repo.SetLoginToken(ctx, accountId, loginToken, expireSec); err != nil {
 		return "", err
 	}
 
@@ -92,7 +99,7 @@ func (s *LoginService) ValidateLoginToken(ctx context.Context, accountId, loginT
 	}
 	// token 有效仍检测封禁：封禁后已登录会话重校验即失效（不踢在线，重连即拦）；
 	// 检测故障 fail-closed，与登录路径一致
-	banned, err := GetAclService().IsRoleBanned(ctx, accountId)
+	banned, err := s.acl.IsRoleBanned(ctx, accountId)
 	if err != nil {
 		return false, err
 	}
@@ -110,7 +117,7 @@ func (s *LoginService) ValidateLoginToken(ctx context.Context, accountId, loginT
 // 均走本方法——封禁 IP 时踢失败的会话由周期重校验收口，无需等玩家重连。
 func (s *LoginService) ValidateLoginTokenWithIP(ctx context.Context, accountId, loginToken, clientIP string) (bool, error) {
 	if clientIP != "" {
-		if err := GetAclService().CheckLoginIP(ctx, clientIP); err != nil {
+		if err := s.acl.CheckLoginIP(ctx, clientIP); err != nil {
 			if errors.Is(err, ErrIPBlacklisted) {
 				tlog.Warn(ctx, "validate blocked, ip:%s blacklisted account:%s", clientIP, accountId)
 				return false, nil
@@ -135,7 +142,7 @@ func (s *LoginService) tokenValid(ctx context.Context, accountId, loginToken str
 		if stored, ok := s.cachedToken(accountId); ok {
 			return stored, nil
 		}
-		storedToken, err := rmodel.GetLoginToken(loaderCtx, accountId)
+		storedToken, err := s.repo.GetLoginToken(loaderCtx, accountId)
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +181,7 @@ func (s *LoginService) PrefetchLoginTokens(ctx context.Context, accountIds []str
 	if len(missing) == 0 {
 		return
 	}
-	tokens, err := rmodel.GetLoginTokens(context.WithoutCancel(ctx), missing)
+	tokens, err := s.repo.GetLoginTokens(context.WithoutCancel(ctx), missing)
 	if err != nil {
 		tlog.Warn(ctx, "prefetch login tokens failed count:%d err:%v", len(missing), err)
 		return
@@ -189,7 +196,7 @@ func (s *LoginService) PrefetchLoginTokens(ctx context.Context, accountIds []str
 }
 
 func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int32) (string, error) {
-	accountId, err := rmodel.GetAccount(ctx, openId, ptId)
+	accountId, err := s.repo.GetAccount(ctx, openId, ptId)
 	if err != nil {
 		return "", err
 	}
@@ -200,7 +207,7 @@ func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int3
 	// SETNX 防并发首登双绑：两个并发 miss 各生成 UUID 后无条件 SET 会互相覆盖，
 	// 导致先返回的客户端拿到的 accountId 与最终绑定不一致
 	newID := uuid.NewUUID()
-	created, err := rmodel.SetAccountNX(ctx, openId, ptId, newID)
+	created, err := s.repo.SetAccountNX(ctx, openId, ptId, newID)
 	if err != nil {
 		return "", err
 	}
@@ -209,7 +216,7 @@ func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int3
 		return newID, nil
 	}
 	// 竞争失败：读取赢家的绑定，保证同一 openId 始终收敛到同一个 accountId
-	accountId, err = rmodel.GetAccount(ctx, openId, ptId)
+	accountId, err = s.repo.GetAccount(ctx, openId, ptId)
 	if err != nil {
 		return "", err
 	}

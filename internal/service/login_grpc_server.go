@@ -12,19 +12,22 @@ import (
 )
 
 // LoginServer 实现 loginproto.LoginServiceServer 接口，处理所有登录相关 gRPC 请求。
+// 依赖（登录服务 + Redis 会话索引）由组合根经 NewLoginServer 显式下发。
 type LoginServer struct {
 	loginproto.UnimplementedLoginServiceServer
+	login *LoginService
+	repo  *rmodel.Repo
 }
 
-func NewLoginServer() *LoginServer {
-	return &LoginServer{}
+func NewLoginServer(login *LoginService, repo *rmodel.Repo) *LoginServer {
+	return &LoginServer{login: login, repo: repo}
 }
 
 func (h *LoginServer) ValidateLoginToken(
 	ctx context.Context,
 	req *loginproto.ValidateLoginTokenReq,
 ) (*loginproto.ValidateLoginTokenAck, error) {
-	valid, err := GetLoginService().ValidateLoginTokenWithIP(ctx, req.GetAccountId(), req.GetLoginToken(), req.GetClientIp())
+	valid, err := h.login.ValidateLoginTokenWithIP(ctx, req.GetAccountId(), req.GetLoginToken(), req.GetClientIp())
 	if err != nil {
 		tlog.Error(ctx, "grpc ValidateLoginToken failed accountId:%s err:%v", req.GetAccountId(), err)
 		return nil, status.Error(codes.Internal, "validate login token failed")
@@ -34,13 +37,13 @@ func (h *LoginServer) ValidateLoginToken(
 	// best-effort，写失败不影响校验结果。BatchValidate 只带 client_ip（IP 黑名单
 	// 检测用）、无 sgate/conn 上下文，天然跳过会话写入
 	if valid && req.GetSgateId() != "" && req.GetConnId() != "" {
-		if err := rmodel.WriteSession(ctx, req.GetSgateId(), req.GetConnId(), req.GetAccountId(), req.GetClientIp()); err != nil {
+		if err := h.repo.WriteSession(ctx, req.GetSgateId(), req.GetConnId(), req.GetAccountId(), req.GetClientIp()); err != nil {
 			tlog.Warn(ctx, "write session cache failed accountId:%s sgate:%s conn:%s err:%v",
 				req.GetAccountId(), req.GetSgateId(), req.GetConnId(), err)
 		}
 		// 记录最近登录服务器（登录 UI 推荐用，30天 TTL）
 		if req.GetServerId() != "" {
-			if err := rmodel.SetLastLoginServer(ctx, req.GetAccountId(), req.GetServerId()); err != nil {
+			if err := h.repo.SetLastLoginServer(ctx, req.GetAccountId(), req.GetServerId()); err != nil {
 				tlog.Warn(ctx, "set last login server failed accountId:%s serverId:%s err:%v",
 					req.GetAccountId(), req.GetServerId(), err)
 			}
@@ -70,10 +73,10 @@ func (h *LoginServer) BatchValidateLoginTokens(
 	for i, item := range items {
 		ids[i] = item.GetAccountId()
 	}
-	GetLoginService().PrefetchLoginTokens(ctx, ids)
+	h.login.PrefetchLoginTokens(ctx, ids)
 	for i, item := range items {
 		// 带 client_ip 的 item（sgate 新版）追加 IP 黑名单周期兜底；空 ip 行为不变
-		v, err := GetLoginService().ValidateLoginTokenWithIP(ctx, item.GetAccountId(), item.GetLoginToken(), item.GetClientIp())
+		v, err := h.login.ValidateLoginTokenWithIP(ctx, item.GetAccountId(), item.GetLoginToken(), item.GetClientIp())
 		if err != nil {
 			tlog.Error(ctx, "grpc BatchValidateLoginTokens item failed accountId:%s err:%v", item.GetAccountId(), err)
 			v = false

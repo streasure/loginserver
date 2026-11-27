@@ -12,17 +12,17 @@ import (
 
 // accountKey 拼接 account 绑定的 Redis key：
 // {belong}/{serverType}:{zone}:account:{openId}:{ptId}
-func accountKey(openId string, ptId int32) string {
-	return getKey("account", openId, strconv.Itoa(int(ptId)))
+func (r *Repo) accountKey(openId string, ptId int32) string {
+	return r.getKey("account", openId, strconv.Itoa(int(ptId)))
 }
 
 // GetAccount 根据 openId+ptId 获取已绑定的 accountId，未绑定时返回 ("", nil)
-func GetAccount(ctx context.Context, openId string, ptId int32) (string, error) {
+func (r *Repo) GetAccount(ctx context.Context, openId string, ptId int32) (string, error) {
 	cli, err := GetRedisClient()
 	if err != nil {
 		return "", err
 	}
-	accountId, err := cli.Get(ctx, accountKey(openId, ptId)).Result()
+	accountId, err := cli.Get(ctx, r.accountKey(openId, ptId)).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return "", nil
@@ -34,12 +34,12 @@ func GetAccount(ctx context.Context, openId string, ptId int32) (string, error) 
 
 // SetAccountNX 绑定 openId+ptId → accountId（SETNX，永不过期）。
 // created=true 本次写入成功；false 表示已存在绑定（并发首登竞争失败，调用方应读取赢家绑定）。
-func SetAccountNX(ctx context.Context, openId string, ptId int32, accountId string) (bool, error) {
+func (r *Repo) SetAccountNX(ctx context.Context, openId string, ptId int32, accountId string) (bool, error) {
 	cli, err := GetRedisClient()
 	if err != nil {
 		return false, err
 	}
-	created, err := cli.SetNX(ctx, accountKey(openId, ptId), accountId, 0).Result()
+	created, err := cli.SetNX(ctx, r.accountKey(openId, ptId), accountId, 0).Result()
 	if err != nil {
 		tlog.Error(ctx, "redis setnx account failed openId:%s ptId:%d account:%s err:%v", openId, ptId, accountId, err)
 		return false, err

@@ -72,22 +72,16 @@ type AclService struct {
 	mu       sync.Mutex              // 串行化快照写路径（apply）
 	sf       singleflight.Group      // servers 回源合并
 	redisTTL time.Duration           // Redis 条目缓存 TTL（servers 列表用）
+	repo     *rmodel.Repo            // Redis 数据访问（键前缀由配置注入）
 }
 
-var (
-	aclServiceOnce sync.Once
-	aclService     *AclService
-)
-
-// GetAclService 返回全局 ACL 服务（依赖配置已加载，首次调用时构造）
-func GetAclService() *AclService {
-	aclServiceOnce.Do(func() {
-		cfg := config.GetConfig()
-		aclService = &AclService{
-			redisTTL: cfg.Acl.CacheTtl,
-		}
-	})
-	return aclService
+// NewAclService 构造 ACL 服务：配置由组合根显式下发（服务器列表缓存 TTL +
+// Redis 键前缀）。快照加载在组件 Init（依赖 MySQL 就绪），失败即失败启动。
+func NewAclService(cfg *config.Config) *AclService {
+	return &AclService{
+		redisTTL: cfg.Acl.CacheTtl,
+		repo:     rmodel.NewRepo(cfg.ServiceKey),
+	}
 }
 
 func (s *AclService) Name() string { return "acl service" }
@@ -238,7 +232,7 @@ func (s *AclService) AddBlackIP(ctx context.Context, ip, remark, operator string
 	tlog.Info(ctx, "acl add blacklist ip:%s operator:%s", norm, operator)
 	s.applyBlackIP(norm, true)
 	// 先落权威库、再 best-effort 踢在线连接（2s 超时/台，失败不回滚）。
-	kickIPAfterBan(ctx, norm)
+	kickIPAfterBan(ctx, s.repo, norm)
 	return nil
 }
 
@@ -267,7 +261,7 @@ func (s *AclService) AddBannedRole(ctx context.Context, roleID, reason, operator
 	tlog.Info(ctx, "acl add banned role:%s operator:%s", roleID, operator)
 	s.applyRole(roleID, true)
 	// 先落权威库、再 best-effort 踢在线连接（2s 超时/台，失败不回滚）
-	kickAccountAfterBan(ctx, roleID)
+	kickAccountAfterBan(ctx, s.repo, roleID)
 	return nil
 }
 
@@ -286,19 +280,19 @@ func (s *AclService) RemoveBannedRole(ctx context.Context, roleID, operator stri
 
 // ServerList 服务器列表（Redis 缓存优先，miss 单飞回源 MySQL）
 func (s *AclService) ServerList(ctx context.Context) ([]dmodel.ServerInfo, error) {
-	if list, ok := rmodel.GetServersCache(ctx); ok {
+	if list, ok := s.repo.GetServersCache(ctx); ok {
 		return list, nil
 	}
 	v, err, _ := s.sf.Do("servers", func() (any, error) {
 		loaderCtx := context.WithoutCancel(ctx)
-		if list, ok := rmodel.GetServersCache(loaderCtx); ok {
+		if list, ok := s.repo.GetServersCache(loaderCtx); ok {
 			return list, nil
 		}
 		list, err := dmodel.ListServers(loaderCtx)
 		if err != nil {
 			return nil, err
 		}
-		if err := rmodel.SetServersCache(loaderCtx, list, s.redisTTL); err != nil {
+		if err := s.repo.SetServersCache(loaderCtx, list, s.redisTTL); err != nil {
 			tlog.Warn(loaderCtx, "acl: set server list cache failed err:%v", err)
 		}
 		return list, nil

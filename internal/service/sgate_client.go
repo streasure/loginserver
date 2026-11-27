@@ -30,8 +30,7 @@ var sgateKick *udiscovery.Client[protoGw.KickServiceClient]
 //   - JSONAddr：sgate 自注册的 JSON 复合地址自动取 gRPC 拨号口。
 //
 // 客户端类型由首参 NewKickServiceClient 推导，调用面零泛型语法。
-func RegisterSgateClients() error {
-	cfg := config.GetConfig()
+func RegisterSgateClients(cfg *config.Config) error {
 	h, err := udiscovery.Dial(protoGw.NewKickServiceClient, udiscovery.ClientSpec{
 		Belong:        cfg.Belong,
 		ServerType:    sgateServerType,
@@ -76,7 +75,7 @@ func kickSgateAccounts(ctx context.Context, sgateID string, accountIDs []string,
 // kickIPAfterBan 封禁 IP 后 best-effort 踢人：用 sess:ip:{exact} 会话索引路由到
 // 持有该 IP 连接的 sgate，索引缺失/查询失败时兜底全量下发（每台本地精确匹配）。
 // 权威库已落库，失败仅告警计数、不回滚。
-func kickIPAfterBan(ctx context.Context, ip string) (kicked int) {
+func kickIPAfterBan(ctx context.Context, repo *rmodel.Repo, ip string) (kicked int) {
 	// 未注册/未发现任何 sgate（未配发现、或对端全离线）：跳过会话查询与下发。
 	all := sgateKick.IDs()
 	if len(all) == 0 {
@@ -85,7 +84,7 @@ func kickIPAfterBan(ctx context.Context, ip string) (kicked int) {
 	// 踢人链路不绑定调用方生命周期：admin/gRPC 请求取消或短 deadline
 	// 不应掐断循环内后续 sgate 的 Kick（每台 2s 超时各自独立）
 	base := context.WithoutCancel(ctx)
-	sgates, err := rmodel.SessionSgatesByIP(base, ip)
+	sgates, err := repo.SessionSgatesByIP(base, ip)
 	if err != nil {
 		tlog.Warn(base, "kickAfterBan session lookup failed ip:%s err:%v", ip, err)
 	}
@@ -113,13 +112,13 @@ func kickIPAfterBan(ctx context.Context, ip string) (kicked int) {
 // kickAccountAfterBan 封禁账号后 best-effort 踢人：会话缓存解析涉及的 sgate，
 // 逐台 KickAccounts（每台 2s 超时）。权威库已落库，失败仅告警计数、不回滚。
 // 与 kickIPAfterBan 一致：踢人链路不绑定调用方生命周期
-func kickAccountAfterBan(ctx context.Context, accountID string) (kicked int) {
+func kickAccountAfterBan(ctx context.Context, repo *rmodel.Repo, accountID string) (kicked int) {
 	// 未注册/未发现任何 sgate：跳过会话查询与下发
 	if len(sgateKick.IDs()) == 0 {
 		return 0
 	}
 	base := context.WithoutCancel(ctx)
-	sgates, err := rmodel.SessionSgatesByAccount(base, accountID)
+	sgates, err := repo.SessionSgatesByAccount(base, accountID)
 	if err != nil {
 		tlog.Warn(base, "kickAccountAfterBan session lookup failed account:%s err:%v", accountID, err)
 	}

@@ -22,22 +22,24 @@ var openMethods = map[string]struct{}{
 
 // AdminAuthUnaryInterceptor 管理类 RPC 准入拦截器：非开放方法的对端 IP 必须命中
 // 配置 acl.adminIPs 白名单（仅精确 IP）。无对端信息/白名单为空/未命中
-// 一律拒绝（fail-closed）。经 ugrpc.WithGrpcOptions(grpc.ChainUnaryInterceptor(...))
-// 注入，不改 util。
-func AdminAuthUnaryInterceptor(
-	ctx context.Context,
-	req any,
-	info *grpc.UnaryServerInfo,
-	handler grpc.UnaryHandler,
-) (any, error) {
-	if _, open := openMethods[info.FullMethod]; open {
+// 一律拒绝（fail-closed）。cfg 由组合根显式下发（返回拦截器闭包）；
+// 经 ugrpc.WithGrpcOptions(grpc.ChainUnaryInterceptor(...)) 注入，不改 util。
+func AdminAuthUnaryInterceptor(cfg *config.Config) grpc.UnaryServerInterceptor {
+	return func(
+		ctx context.Context,
+		req any,
+		info *grpc.UnaryServerInfo,
+		handler grpc.UnaryHandler,
+	) (any, error) {
+		if _, open := openMethods[info.FullMethod]; open {
+			return handler(ctx, req)
+		}
+		ip, ok := peerIP(ctx)
+		if !ok || !cfg.Acl.AdminIPAllowed(ip) {
+			return nil, status.Error(codes.PermissionDenied, "source ip not allowed")
+		}
 		return handler(ctx, req)
 	}
-	ip, ok := peerIP(ctx)
-	if !ok || !config.GetConfig().Acl.AdminIPAllowed(ip) {
-		return nil, status.Error(codes.PermissionDenied, "source ip not allowed")
-	}
-	return handler(ctx, req)
 }
 
 // peerIP 提取 gRPC 对端 IP（peer.Addr 形如 "ip:port"）；解析失败返回 false。

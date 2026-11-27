@@ -99,25 +99,21 @@ func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 	return false
 }
 
-var _defaultConfig = &Config{}
-
-func GetConfig() *Config {
-	return _defaultConfig
-}
-
-func LoadConfig(configFile ...string) error {
+// LoadConfig 加载并校验配置文件，返回配置实例。
+// 实例由组合根（cmd/loginserver/main.go）持有并沿构造参数显式下发——
+// 包内无全局配置态（原 GetConfig/_defaultConfig 已移除）。
+func LoadConfig(configFile ...string) (*Config, error) {
 	cfg, err := uconfig.Load[Config](configFile...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := validate(cfg); err != nil {
-		return fmt.Errorf("config validation: %w", err)
+		return nil, fmt.Errorf("config validation: %w", err)
 	}
 
 	cfg.ServiceKey = cfg.Belong + "/" + cfg.ServerType + ":" + cfg.Zone
 	cfg.LoginServerKey = udiscovery.JoinServiceID(cfg.Belong, enums.ServerType_SERVER_TYPE_LOGINSERVER, cfg.Zone)
-	_defaultConfig = cfg
-	return nil
+	return cfg, nil
 }
 
 func validate(cfg *Config) error {

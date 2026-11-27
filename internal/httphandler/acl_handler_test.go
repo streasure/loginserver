@@ -14,8 +14,6 @@ import (
 // 未命中来源（含携带伪造 X-Forwarded-For 的外部请求）拒绝并写 403。
 func TestCheckAdminIPFailClosed(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	old := config.GetConfig().Acl.AdminIPs
-	defer func() { config.GetConfig().Acl.AdminIPs = old }()
 
 	newCtx := func(remoteAddr, xff string) *gin.Context {
 		w := httptest.NewRecorder()
@@ -36,38 +34,38 @@ func TestCheckAdminIPFailClosed(t *testing.T) {
 	}
 
 	// 空白名单：任何来源都拒绝
-	config.GetConfig().Acl.AdminIPs = nil
-	if checkAdminIP(newCtx("127.0.0.1:5678", "")) {
+	h := &Handler{cfg: &config.Config{}}
+	if h.checkAdminIP(newCtx("127.0.0.1:5678", "")) {
 		t.Error("empty allowlist must reject loopback")
 	}
 
 	// 精确 IP 命中放行，未命中拒绝
-	config.GetConfig().Acl.AdminIPs = []string{"127.0.0.1"}
-	if !checkAdminIP(newCtx("127.0.0.1:5678", "")) {
+	h = &Handler{cfg: &config.Config{Acl: config.AclConfig{AdminIPs: []string{"127.0.0.1"}}}}
+	if !h.checkAdminIP(newCtx("127.0.0.1:5678", "")) {
 		t.Error("allowlisted loopback must pass")
 	}
-	if checkAdminIP(newCtx("203.0.113.9:5678", "")) {
+	if h.checkAdminIP(newCtx("203.0.113.9:5678", "")) {
 		t.Error("non-allowlisted source must be rejected")
 	}
 
 	// 伪造 X-Forwarded-For 绕不过白名单（trustedProxies 空 = 只信 TCP 对端，
 	// ClientIP 取 203.0.113.9 而非 XFF 里的 127.0.0.1）
-	if checkAdminIP(newCtx("203.0.113.9:5678", "127.0.0.1")) {
+	if h.checkAdminIP(newCtx("203.0.113.9:5678", "127.0.0.1")) {
 		t.Error("spoofed X-Forwarded-For must not bypass allowlist")
 	}
 
 	// 仅精确 IP：同网段非精确来源不放行（CIDR 不再是合法条目）
-	config.GetConfig().Acl.AdminIPs = []string{"10.0.0.1"}
-	if !checkAdminIP(newCtx("10.0.0.1:5678", "")) {
+	h = &Handler{cfg: &config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.1"}}}}
+	if !h.checkAdminIP(newCtx("10.0.0.1:5678", "")) {
 		t.Error("exact allowlisted ip must pass")
 	}
-	if checkAdminIP(newCtx("10.0.0.2:5678", "")) {
+	if h.checkAdminIP(newCtx("10.0.0.2:5678", "")) {
 		t.Error("same-subnet but non-exact source must be rejected")
 	}
 
 	// 网段串本身也不再是合法白名单条目（解析失败 = 不命中任何来源）
-	config.GetConfig().Acl.AdminIPs = []string{"10.0.0.0/8"}
-	if checkAdminIP(newCtx("10.20.30.40:5678", "")) {
+	h = &Handler{cfg: &config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.0/8"}}}}
+	if h.checkAdminIP(newCtx("10.20.30.40:5678", "")) {
 		t.Error("cidr entry must not match any source")
 	}
 }

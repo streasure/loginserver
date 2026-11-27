@@ -9,17 +9,17 @@ import (
 
 // loginTokenKey 拼接 loginToken 的 Redis key：
 // {belong}/{serverType}:{zone}:loginToken:{accountId}
-func loginTokenKey(accountId string) string {
-	return getKey("loginToken", accountId)
+func (r *Repo) loginTokenKey(accountId string) string {
+	return r.getKey("loginToken", accountId)
 }
 
 // SetLoginToken 写入 loginToken，带过期时间
-func SetLoginToken(ctx context.Context, accountId, token string, expireSeconds int64) error {
+func (r *Repo) SetLoginToken(ctx context.Context, accountId, token string, expireSeconds int64) error {
 	cli, err := GetRedisClient()
 	if err != nil {
 		return err
 	}
-	if err = cli.Set(ctx, loginTokenKey(accountId), token, time.Second*time.Duration(expireSeconds)).Err(); err != nil {
+	if err = cli.Set(ctx, r.loginTokenKey(accountId), token, time.Second*time.Duration(expireSeconds)).Err(); err != nil {
 		// token 是 bearer 凭证，不落日志
 		tlog.Error(ctx, "redis set account:%s login token err:%v", accountId, err)
 		return err
@@ -28,12 +28,12 @@ func SetLoginToken(ctx context.Context, accountId, token string, expireSeconds i
 }
 
 // GetLoginToken 读取 loginToken，key 不存在时返回空串和 redis.Nil
-func GetLoginToken(ctx context.Context, accountId string) (string, error) {
+func (r *Repo) GetLoginToken(ctx context.Context, accountId string) (string, error) {
 	cli, err := GetRedisClient()
 	if err != nil {
 		return "", err
 	}
-	token, err := cli.Get(ctx, loginTokenKey(accountId)).Result()
+	token, err := cli.Get(ctx, r.loginTokenKey(accountId)).Result()
 	if err != nil {
 		tlog.Debug(ctx, "redis get account:%s login token err:%v", accountId, err)
 		return "", err
@@ -43,7 +43,7 @@ func GetLoginToken(ctx context.Context, accountId string) (string, error) {
 
 // GetLoginTokens 批量读取 loginToken（MGET 合并往返）。
 // 已过期/不存在的条目不出现在返回 map 中；单次调用建议不超过数百 key。
-func GetLoginTokens(ctx context.Context, accountIds []string) (map[string]string, error) {
+func (r *Repo) GetLoginTokens(ctx context.Context, accountIds []string) (map[string]string, error) {
 	if len(accountIds) == 0 {
 		return nil, nil
 	}
@@ -53,7 +53,7 @@ func GetLoginTokens(ctx context.Context, accountIds []string) (map[string]string
 	}
 	keys := make([]string, len(accountIds))
 	for i, id := range accountIds {
-		keys[i] = loginTokenKey(id)
+		keys[i] = r.loginTokenKey(id)
 	}
 	vals, err := cli.MGet(ctx, keys...).Result()
 	if err != nil {

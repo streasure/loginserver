@@ -75,10 +75,11 @@ func writeTempConfig(t *testing.T, content string) string {
 // TestLoadLoginRatePerIP limits.loginRatePerIP 缺失回落默认 30；显式 0 不被
 // default 覆盖（压测配置关闭限速的依据，见 uconfig「显式值优先」语义）
 func TestLoadLoginRatePerIP(t *testing.T) {
-	if err := LoadConfig(writeTempConfig(t, baseYaml)); err != nil {
+	cfg, err := LoadConfig(writeTempConfig(t, baseYaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if got := GetConfig().Limits.LoginRatePerIP; got != 30 {
+	if got := cfg.Limits.LoginRatePerIP; got != 30 {
 		t.Errorf("default LoginRatePerIP = %d, want 30", got)
 	}
 
@@ -86,10 +87,11 @@ func TestLoadLoginRatePerIP(t *testing.T) {
 	yaml := strings.Replace(baseYaml,
 		"  validateTokenCacheTtl: \"1s\"",
 		"  validateTokenCacheTtl: \"1s\"\n  loginRatePerIP: 0", 1)
-	if err := LoadConfig(writeTempConfig(t, yaml)); err != nil {
+	cfg, err = LoadConfig(writeTempConfig(t, yaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if got := GetConfig().Limits.LoginRatePerIP; got != 0 {
+	if got := cfg.Limits.LoginRatePerIP; got != 0 {
 		t.Errorf("explicit LoginRatePerIP = %d, want 0 (default must not override)", got)
 	}
 }
@@ -111,10 +113,10 @@ redis:
       address: "127.0.0.1:6379"
       db: 1
 `
-	if err := LoadConfig(writeTempConfig(t, yaml)); err != nil {
+	cfg, err := LoadConfig(writeTempConfig(t, yaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	cfg := GetConfig()
 	if cfg.Redis.MinIdleConns != 2 {
 		t.Errorf("Redis.MinIdleConns = %d, want 2", cfg.Redis.MinIdleConns)
 	}
@@ -148,10 +150,10 @@ redis:
 
 // 未配置的连接池参数为零值（0/空 = uredis 默认，由 uredis.Config.toOptions 不覆盖）
 func TestLoadRedisPoolConfigDefault(t *testing.T) {
-	if err := LoadConfig(writeTempConfig(t, baseYaml)); err != nil {
+	cfg, err := LoadConfig(writeTempConfig(t, baseYaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	cfg := GetConfig()
 	if cfg.Redis.MinIdleConns != 0 || cfg.Redis.MaxIdleConns != 0 || cfg.Redis.PoolSize != 0 {
 		t.Errorf("pool conns should be zero, got min=%d maxIdle=%d poolSize=%d",
 			cfg.Redis.MinIdleConns, cfg.Redis.MaxIdleConns, cfg.Redis.PoolSize)
@@ -169,10 +171,10 @@ func TestLoadRedisPoolConfigDefault(t *testing.T) {
 // Etcd/Perf 配置类型已抽象到 util：uetcd.EtcdInfo / uperf.Config。
 // yaml 未配置的项按类型的 default 标签填充（leaseTTL 10s、gcPercent 100、memoryLimitPercent 90）
 func TestLoadEtcdPerfDefaults(t *testing.T) {
-	if err := LoadConfig(writeTempConfig(t, baseYaml)); err != nil {
+	cfg, err := LoadConfig(writeTempConfig(t, baseYaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	cfg := GetConfig()
 	if len(cfg.Etcd.Endpoints) != 1 || cfg.Etcd.Endpoints[0] != "http://127.0.0.1:2379" {
 		t.Errorf("Etcd.Endpoints = %v, want [http://127.0.0.1:2379]", cfg.Etcd.Endpoints)
 	}
@@ -193,10 +195,10 @@ func TestLoadEtcdPerfDefaults(t *testing.T) {
 // 派生服务键：ServiceKey 为业务键前缀（gin 组件名 + redis 前缀，serverType 取 yaml 自由串），
 // LoginServerKey 遵循 udiscovery.JoinServiceID 约定 "{belong}/{serverType}:{zone}"；Uetcd() 派生连接配置
 func TestLoadServiceKeys(t *testing.T) {
-	if err := LoadConfig(writeTempConfig(t, baseYaml)); err != nil {
+	cfg, err := LoadConfig(writeTempConfig(t, baseYaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	cfg := GetConfig()
 	if cfg.ServiceKey != "default/LoginServer:default" {
 		t.Errorf("ServiceKey = %q, want default/LoginServer:default", cfg.ServiceKey)
 	}
@@ -217,10 +219,10 @@ perf:
   gcPercent: 300
   memoryLimitPercent: 85
 `
-	if err := LoadConfig(writeTempConfig(t, yaml)); err != nil {
+	cfg, err := LoadConfig(writeTempConfig(t, yaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	cfg := GetConfig()
 	if cfg.Perf.GcPercent != 300 {
 		t.Errorf("Perf.GcPercent = %d, want explicit 300", cfg.Perf.GcPercent)
 	}
@@ -274,7 +276,7 @@ redis:
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := LoadConfig(writeTempConfig(t, tc.yaml)); err == nil {
+			if _, err := LoadConfig(writeTempConfig(t, tc.yaml)); err == nil {
 				t.Error("LoadConfig should fail, got nil")
 			}
 		})
@@ -286,10 +288,11 @@ redis:
 func TestLoadAclTrustedProxies(t *testing.T) {
 	yaml := strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: ["127.0.0.1", "::1"]
   trustedProxies: ["192.168.1.1", "10.1.2.3"]`, 1)
-	if err := LoadConfig(writeTempConfig(t, yaml)); err != nil {
+	cfg, err := LoadConfig(writeTempConfig(t, yaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	got := GetConfig().Acl.TrustedProxies
+	got := cfg.Acl.TrustedProxies
 	if len(got) != 2 || got[0] != "192.168.1.1" || got[1] != "10.1.2.3" {
 		t.Errorf("Acl.TrustedProxies = %v, want [192.168.1.1 10.1.2.3]", got)
 	}
@@ -300,7 +303,7 @@ func TestLoadAclTrustedProxiesInvalid(t *testing.T) {
 	for _, bad := range []string{"not-an-ip", "10.0.0.0/8"} {
 		yaml := strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, fmt.Sprintf(`  adminIPs: ["127.0.0.1", "::1"]
   trustedProxies: [%q]`, bad), 1)
-		if err := LoadConfig(writeTempConfig(t, yaml)); err == nil {
+		if _, err := LoadConfig(writeTempConfig(t, yaml)); err == nil {
 			t.Errorf("LoadConfig with trustedProxies %q should fail", bad)
 		}
 	}
@@ -318,7 +321,7 @@ func TestLoadAdminIPsRequired(t *testing.T) {
 		{"cidr entry", strings.Replace(baseYaml, `  adminIPs: ["127.0.0.1", "::1"]`, `  adminIPs: ["10.0.0.0/8"]`, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := LoadConfig(writeTempConfig(t, tc.yaml)); err == nil {
+			if _, err := LoadConfig(writeTempConfig(t, tc.yaml)); err == nil {
 				t.Error("LoadConfig should fail, got nil")
 			}
 		})
@@ -327,10 +330,11 @@ func TestLoadAdminIPsRequired(t *testing.T) {
 
 // 合法 adminIPs 原样解析
 func TestLoadAdminIPsValid(t *testing.T) {
-	if err := LoadConfig(writeTempConfig(t, baseYaml)); err != nil {
+	cfg, err := LoadConfig(writeTempConfig(t, baseYaml))
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	got := GetConfig().Acl.AdminIPs
+	got := cfg.Acl.AdminIPs
 	if len(got) != 2 || got[0] != "127.0.0.1" || got[1] != "::1" {
 		t.Errorf("Acl.AdminIPs = %v, want [127.0.0.1 ::1]", got)
 	}

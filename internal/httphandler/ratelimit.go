@@ -3,8 +3,6 @@ package httphandler
 import (
 	"sync"
 	"time"
-
-	"github.com/streasure/loginserver/internal/config"
 )
 
 // loginRateWindow 单 IP 固定窗口时长（limits.loginRatePerIP 为窗口内允许次数）
@@ -75,34 +73,4 @@ func (l *loginRateLimiter) allow(ip string) (bool, bool) {
 	}
 	e.count++
 	return true, false
-}
-
-var (
-	loginRateMu  sync.Mutex
-	loginRateLim *loginRateLimiter
-)
-
-// currentLoginRateLimiter 懒构造（配置在启动期加载完成，首个登录请求读一次）。
-// max 取自 limits.loginRatePerIP（0 = 关闭）。
-func currentLoginRateLimiter() *loginRateLimiter {
-	loginRateMu.Lock()
-	defer loginRateMu.Unlock()
-	if loginRateLim == nil {
-		loginRateLim = newLoginRateLimiter(
-			config.GetConfig().Limits.LoginRatePerIP, loginRateWindow, time.Now)
-	}
-	return loginRateLim
-}
-
-// setLoginRateLimiterForTest 替换全局限速器（同包测试用，用后还原）
-func setLoginRateLimiterForTest(l *loginRateLimiter) func() {
-	loginRateMu.Lock()
-	old := loginRateLim
-	loginRateLim = l
-	loginRateMu.Unlock()
-	return func() {
-		loginRateMu.Lock()
-		loginRateLim = old
-		loginRateMu.Unlock()
-	}
 }

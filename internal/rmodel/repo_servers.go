@@ -12,17 +12,17 @@ import (
 // 脏数据（JSON 损坏）按缺失处理，下次回源覆盖。
 
 // serversCacheKey 服务器列表缓存键：{belong}/{serverType}:{zone}:servers
-func serversCacheKey() string {
-	return getKey("servers")
+func (r *Repo) serversCacheKey() string {
+	return r.getKey("servers")
 }
 
 // GetServersCache 读取缓存的服务器列表；未命中/脏数据返回 ok=false
-func GetServersCache(ctx context.Context) ([]dmodel.ServerInfo, bool) {
+func (r *Repo) GetServersCache(ctx context.Context) ([]dmodel.ServerInfo, bool) {
 	cli, err := GetRedisClient()
 	if err != nil {
 		return nil, false
 	}
-	raw, err := cli.Get(ctx, serversCacheKey()).Bytes()
+	raw, err := cli.Get(ctx, r.serversCacheKey()).Bytes()
 	if err != nil {
 		return nil, false
 	}
@@ -34,7 +34,7 @@ func GetServersCache(ctx context.Context) ([]dmodel.ServerInfo, bool) {
 }
 
 // SetServersCache 写入服务器列表缓存（带 TTL，写失败仅调用方告警）
-func SetServersCache(ctx context.Context, list []dmodel.ServerInfo, ttl time.Duration) error {
+func (r *Repo) SetServersCache(ctx context.Context, list []dmodel.ServerInfo, ttl time.Duration) error {
 	cli, err := GetRedisClient()
 	if err != nil {
 		return err
@@ -43,5 +43,5 @@ func SetServersCache(ctx context.Context, list []dmodel.ServerInfo, ttl time.Dur
 	if err != nil {
 		return err
 	}
-	return cli.Set(ctx, serversCacheKey(), raw, ttl).Err()
+	return cli.Set(ctx, r.serversCacheKey(), raw, ttl).Err()
 }

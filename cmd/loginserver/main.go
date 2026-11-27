@@ -9,7 +9,7 @@ import (
 
 	"github.com/streasure/loginserver/internal"
 	"github.com/streasure/loginserver/internal/config"
-	_ "github.com/streasure/loginserver/internal/httphandler"
+	"github.com/streasure/loginserver/internal/httphandler"
 	"github.com/streasure/loginserver/internal/service"
 
 	"github.com/streasure/util/component"
@@ -45,14 +45,17 @@ func main() {
 	}
 	defer tlog.Close()
 
-	// 加载配置
-	err := config.LoadConfig(*confFiles)
+	// 加载配置：实例由组合根持有，沿构造参数显式下发（包内无全局配置态）
+	conf, err := config.LoadConfig(*confFiles)
 	if err != nil {
 		tlog.Error(context.TODO(), "load config failed error:%v", err)
 		return
 	}
 
-	conf := config.GetConfig()
+	// 服务实例装配（依赖注入）+ HTTP 路由注册（须在 gin 组件启动前完成）
+	aclSvc := service.NewAclService(conf)
+	loginSvc := service.NewLoginService(conf, aclSvc)
+	httphandler.RegisterRoutes(conf, aclSvc, loginSvc)
 
 	// 创建容器
 	container := component.NewContainer()
@@ -78,14 +81,14 @@ func main() {
 
 	// ACL 服务：启动全量加载黑白名单/封禁角色快照（失败即失败启动），
 	// 写路径即时应用增量到本地快照；须在 gorm 之后 Init（快照加载依赖 MySQL）
-	container.Add(service.GetAclService())
+	container.Add(aclSvc)
 
 	// gRPC 业务组件
-	rpcServer := service.NewLoginGrpcServer()
+	rpcServer := service.NewLoginGrpcServer(conf, loginSvc)
 	container.Add(rpcServer)
 
 	// etcd
-	etcdComp, err := internalcomponent.NewEtcdComponent()
+	etcdComp, err := internalcomponent.NewEtcdComponent(conf)
 	if err != nil {
 		tlog.Error(context.TODO(), "create etcd component failed:%v", err)
 		return
@@ -95,7 +98,7 @@ func main() {
 	// SGATE Kick 客户端注册（单向 Kick 模型：封禁落库后按坐标取 sgate 客户端下发
 	// KickIP/KickAccounts）。注册即建发现与连接池，发现不可用即启动失败；
 	// 注册表挂容器，退出时一次性关闭全部连接与发现
-	if err := service.RegisterSgateClients(); err != nil {
+	if err := service.RegisterSgateClients(conf); err != nil {
 		tlog.Error(context.TODO(), "register sgate clients failed:%v", err)
 		return
 	}

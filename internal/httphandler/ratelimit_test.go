@@ -121,10 +121,10 @@ func sourceIP(i int) string {
 // 失败上），次请求超限回 429 + code 1008（不触碰 ACL/DB/Redis）。
 func TestLoginHandler_RateLimited(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	defer setLoginRateLimiterForTest(newLoginRateLimiter(1, loginRateWindow, time.Now))()
+	h := &Handler{rate: newLoginRateLimiter(1, loginRateWindow, time.Now)}
 
 	engine := gin.New()
-	engine.POST("/api/v1/login", Login)
+	engine.POST("/api/v1/login", h.Login)
 	post := func(body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/login", strings.NewReader(body))

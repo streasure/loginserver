@@ -10,16 +10,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	tlog "github.com/streasure/util/tlog"
-	"github.com/streasure/util/ugin"
 	"github.com/streasure/util/uhttp"
 )
-
-// 注册所有 HTTP 路由到 ugin 全局路由表
-func init() {
-	ugin.RegisterController("/api/v1/login", &ugin.HttpMapping{Method: http.MethodPost, Controller: Login})
-	ugin.RegisterController("/api/v1/version", &ugin.HttpMapping{Method: http.MethodPost, Controller: GetVersion})
-	ugin.RegisterController("/api/v1/validate/token", &ugin.HttpMapping{Method: http.MethodPost, Controller: ValidateLoginToken})
-}
 
 // bindJSON 绑定并校验 JSON 请求体；失败时记录日志、写入参数错误响应并返回 false
 func bindJSON[T any](c *gin.Context, req *T) bool {
@@ -31,13 +23,13 @@ func bindJSON[T any](c *gin.Context, req *T) bool {
 	return true
 }
 
-func Login(c *gin.Context) {
+func (h *Handler) Login(c *gin.Context) {
 	ctx := c.Request.Context()
 	clientIP := c.ClientIP()
 
 	// 单 IP 限速（先于 bind/ACL，最省）：超限 429 拒绝，防单源刷号建号；
-	// 每 IP 每窗口仅首拒告警（lim.max 构造后只读）
-	lim := currentLoginRateLimiter()
+	// 每 IP 每窗口仅首拒告警（rate.max 构造后只读）
+	lim := h.rate
 	if allowed, firstReject := lim.allow(clientIP); !allowed {
 		if firstReject {
 			tlog.Warn(ctx, "login rate limited ip:%s max:%d window:%s", clientIP, lim.max, loginRateWindow)
@@ -52,7 +44,7 @@ func Login(c *gin.Context) {
 	}
 
 	// 登录前 IP 黑白名单检测：白名单放行（跳过黑名单），命中黑名单直接拒绝
-	if err := service.GetAclService().CheckLoginIP(ctx, clientIP); err != nil {
+	if err := h.acl.CheckLoginIP(ctx, clientIP); err != nil {
 		if errors.Is(err, service.ErrIPBlacklisted) {
 			tlog.Warn(ctx, "login blocked, ip:%s in blacklist openId:%s", clientIP, loginReq.OpenId)
 			c.JSON(http.StatusOK, uhttp.Failure(dto.CodeIpBlocked, "ip blocked"))
@@ -63,7 +55,7 @@ func Login(c *gin.Context) {
 		return
 	}
 
-	loginService := service.GetLoginService()
+	loginService := h.login
 
 	accountId, err := loginService.BindAccount(ctx, loginReq.OpenId, loginReq.PtId)
 	if err != nil || len(accountId) == 0 {
@@ -73,7 +65,7 @@ func Login(c *gin.Context) {
 	}
 
 	// 封禁角色检测：命中则拒绝发 token
-	if err := service.GetAclService().CheckRole(ctx, accountId); err != nil {
+	if err := h.acl.CheckRole(ctx, accountId); err != nil {
 		if errors.Is(err, service.ErrRoleBanned) {
 			tlog.Warn(ctx, "login blocked, account:%s banned", accountId)
 			c.JSON(http.StatusOK, uhttp.Failure(dto.CodeRoleBanned, "role banned"))
@@ -106,7 +98,7 @@ func GetVersion(c *gin.Context) {
 	}))
 }
 
-func ValidateLoginToken(c *gin.Context) {
+func (h *Handler) ValidateLoginToken(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	var req dto.ValidateLoginTokenReq
@@ -114,7 +106,7 @@ func ValidateLoginToken(c *gin.Context) {
 		return
 	}
 
-	loginService := service.GetLoginService()
+	loginService := h.login
 
 	valid, err := loginService.ValidateLoginToken(ctx, req.AccountId, req.LoginToken)
 	if err != nil {

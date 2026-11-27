@@ -10,6 +10,11 @@ import (
 	"github.com/streasure/util/uredis"
 )
 
+// testRepo 测试专用 Repo（任意前缀，键在测试内自洽）
+func testRepo() *Repo {
+	return NewRepo("rmodel-test")
+}
+
 // setupSessionRedis 把 "rdb" 实例注册进 uredis 全局（rmodel 固定取用，DB 14
 // 与业务错开）；本机 Redis 不可用时跳过。用后 Destroy 关闭连接。
 func setupSessionRedis(t *testing.T) {
@@ -34,15 +39,15 @@ func setupSessionRedis(t *testing.T) {
 }
 
 // cleanupSessionKeys 删除测试产生的三键
-func cleanupSessionKeys(t *testing.T, sgateID, connID, accountID, ip string) {
+func cleanupSessionKeys(t *testing.T, repo *Repo, sgateID, connID, accountID, ip string) {
 	t.Helper()
 	rdb, err := GetRedisClient()
 	if err != nil {
 		return
 	}
-	keys := []string{sessionConnKey(sgateID, connID), sessionAcctKey(accountID)}
+	keys := []string{repo.sessionConnKey(sgateID, connID), repo.sessionAcctKey(accountID)}
 	if ip != "" {
-		keys = append(keys, sessionIPKey(ip))
+		keys = append(keys, repo.sessionIPKey(ip))
 	}
 	_, _ = rdb.Del(context.Background(), keys...).Result()
 }
@@ -52,10 +57,11 @@ func cleanupSessionKeys(t *testing.T, sgateID, connID, accountID, ip string) {
 func TestWriteSession_ZSetIndex(t *testing.T) {
 	setupSessionRedis(t)
 	ctx := context.Background()
+	repo := testRepo()
 	sgateID, connID, accountID, ip := "sg-t1", "conn-t1", "acct-t1", "192.0.2.10"
-	t.Cleanup(func() { cleanupSessionKeys(t, sgateID, connID, accountID, ip) })
+	t.Cleanup(func() { cleanupSessionKeys(t, repo, sgateID, connID, accountID, ip) })
 
-	if err := WriteSession(ctx, sgateID, connID, accountID, ip); err != nil {
+	if err := repo.WriteSession(ctx, sgateID, connID, accountID, ip); err != nil {
 		t.Fatalf("WriteSession: %v", err)
 	}
 
@@ -63,23 +69,23 @@ func TestWriteSession_ZSetIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRedisClient: %v", err)
 	}
-	typ, err := rdb.Type(ctx, sessionAcctKey(accountID)).Result()
+	typ, err := rdb.Type(ctx, repo.sessionAcctKey(accountID)).Result()
 	if err != nil || typ != "zset" {
 		t.Fatalf("acct key type = %q err=%v, want zset", typ, err)
 	}
-	score, err := rdb.ZScore(ctx, sessionAcctKey(accountID), sessionMember(sgateID, connID)).Result()
+	score, err := rdb.ZScore(ctx, repo.sessionAcctKey(accountID), sessionMember(sgateID, connID)).Result()
 	if err != nil || score <= 0 {
 		t.Fatalf("ZScore = %v err=%v, want >0 (login_at)", score, err)
 	}
 
-	sgates, err := SessionSgatesByAccount(ctx, accountID)
+	sgates, err := repo.SessionSgatesByAccount(ctx, accountID)
 	if err != nil {
 		t.Fatalf("SessionSgatesByAccount: %v", err)
 	}
 	if len(sgates) != 1 || sgates[0] != sgateID {
 		t.Fatalf("SessionSgatesByAccount = %v, want [%s]", sgates, sgateID)
 	}
-	sgates, err = SessionSgatesByIP(ctx, ip)
+	sgates, err = repo.SessionSgatesByIP(ctx, ip)
 	if err != nil {
 		t.Fatalf("SessionSgatesByIP: %v", err)
 	}
@@ -93,21 +99,22 @@ func TestWriteSession_ZSetIndex(t *testing.T) {
 func TestWriteSession_DedupsAndKeepsTTL(t *testing.T) {
 	setupSessionRedis(t)
 	ctx := context.Background()
+	repo := testRepo()
 	sgateID, accountID, ip := "sg-t2", "acct-t2", "192.0.2.20"
 	conn1, conn2 := "conn-t2a", "conn-t2b"
 	t.Cleanup(func() {
-		cleanupSessionKeys(t, sgateID, conn1, accountID, ip)
-		cleanupSessionKeys(t, sgateID, conn2, accountID, ip)
+		cleanupSessionKeys(t, repo, sgateID, conn1, accountID, ip)
+		cleanupSessionKeys(t, repo, sgateID, conn2, accountID, ip)
 	})
 
-	if err := WriteSession(ctx, sgateID, conn1, accountID, ip); err != nil {
+	if err := repo.WriteSession(ctx, sgateID, conn1, accountID, ip); err != nil {
 		t.Fatalf("WriteSession conn1: %v", err)
 	}
-	if err := WriteSession(ctx, sgateID, conn2, accountID, ip); err != nil {
+	if err := repo.WriteSession(ctx, sgateID, conn2, accountID, ip); err != nil {
 		t.Fatalf("WriteSession conn2: %v", err)
 	}
 
-	sgates, err := SessionSgatesByAccount(ctx, accountID)
+	sgates, err := repo.SessionSgatesByAccount(ctx, accountID)
 	if err != nil {
 		t.Fatalf("SessionSgatesByAccount: %v", err)
 	}
@@ -115,7 +122,7 @@ func TestWriteSession_DedupsAndKeepsTTL(t *testing.T) {
 		t.Fatalf("dedupe = %v, want [%s]", sgates, sgateID)
 	}
 	rdb, _ := GetRedisClient()
-	ttl, err := rdb.TTL(ctx, sessionAcctKey(accountID)).Result()
+	ttl, err := rdb.TTL(ctx, repo.sessionAcctKey(accountID)).Result()
 	if err != nil || ttl <= 0 || ttl > sessionCacheTTL {
 		t.Fatalf("TTL = %v err=%v, want (0, 24h]", ttl, err)
 	}
@@ -126,8 +133,9 @@ func TestWriteSession_DedupsAndKeepsTTL(t *testing.T) {
 func TestWriteSession_TrimsStaleMembers(t *testing.T) {
 	setupSessionRedis(t)
 	ctx := context.Background()
+	repo := testRepo()
 	sgateID, connID, accountID, ip := "sg-t3", "conn-t3", "acct-t3", "192.0.2.30"
-	t.Cleanup(func() { cleanupSessionKeys(t, sgateID, connID, accountID, ip) })
+	t.Cleanup(func() { cleanupSessionKeys(t, repo, sgateID, connID, accountID, ip) })
 
 	rdb, err := GetRedisClient()
 	if err != nil {
@@ -136,15 +144,15 @@ func TestWriteSession_TrimsStaleMembers(t *testing.T) {
 	// 预置 25h 前登录的旧成员（另一连接）
 	staleMember := "sg-t3:conn-stale"
 	staleScore := float64(time.Now().Add(-25 * time.Hour).Unix())
-	if err := rdb.ZAdd(ctx, sessionAcctKey(accountID),
+	if err := rdb.ZAdd(ctx, repo.sessionAcctKey(accountID),
 		redis.Z{Score: staleScore, Member: staleMember}).Err(); err != nil {
 		t.Fatalf("seed stale member: %v", err)
 	}
 
-	if err := WriteSession(ctx, sgateID, connID, accountID, ip); err != nil {
+	if err := repo.WriteSession(ctx, sgateID, connID, accountID, ip); err != nil {
 		t.Fatalf("WriteSession: %v", err)
 	}
-	members, err := rdb.ZRange(ctx, sessionAcctKey(accountID), 0, -1).Result()
+	members, err := rdb.ZRange(ctx, repo.sessionAcctKey(accountID), 0, -1).Result()
 	if err != nil {
 		t.Fatalf("ZRange: %v", err)
 	}
@@ -158,36 +166,37 @@ func TestWriteSession_TrimsStaleMembers(t *testing.T) {
 func TestWriteSession_MigratesLegacySet(t *testing.T) {
 	setupSessionRedis(t)
 	ctx := context.Background()
+	repo := testRepo()
 	sgateID, connID, accountID, ip := "sg-t4", "conn-t4", "acct-t4", "192.0.2.40"
-	t.Cleanup(func() { cleanupSessionKeys(t, sgateID, connID, accountID, ip) })
+	t.Cleanup(func() { cleanupSessionKeys(t, repo, sgateID, connID, accountID, ip) })
 
 	rdb, err := GetRedisClient()
 	if err != nil {
 		t.Fatalf("GetRedisClient: %v", err)
 	}
 	// 预置旧版 set 形态
-	if err := rdb.SAdd(ctx, sessionAcctKey(accountID), "sg-t4:conn-legacy").Err(); err != nil {
+	if err := rdb.SAdd(ctx, repo.sessionAcctKey(accountID), "sg-t4:conn-legacy").Err(); err != nil {
 		t.Fatalf("seed legacy set: %v", err)
 	}
-	if err := rdb.SAdd(ctx, sessionIPKey(ip), "sg-t4:conn-legacy").Err(); err != nil {
+	if err := rdb.SAdd(ctx, repo.sessionIPKey(ip), "sg-t4:conn-legacy").Err(); err != nil {
 		t.Fatalf("seed legacy ip set: %v", err)
 	}
 
-	if err := WriteSession(ctx, sgateID, connID, accountID, ip); err != nil {
+	if err := repo.WriteSession(ctx, sgateID, connID, accountID, ip); err != nil {
 		t.Fatalf("WriteSession should migrate legacy set: %v", err)
 	}
-	typ, err := rdb.Type(ctx, sessionAcctKey(accountID)).Result()
+	typ, err := rdb.Type(ctx, repo.sessionAcctKey(accountID)).Result()
 	if err != nil || typ != "zset" {
 		t.Fatalf("acct key type = %q err=%v, want zset after migration", typ, err)
 	}
-	members, err := rdb.ZRange(ctx, sessionAcctKey(accountID), 0, -1).Result()
+	members, err := rdb.ZRange(ctx, repo.sessionAcctKey(accountID), 0, -1).Result()
 	if err != nil {
 		t.Fatalf("ZRange: %v", err)
 	}
 	if len(members) != 1 || members[0] != sessionMember(sgateID, connID) {
 		t.Fatalf("members = %v, want only new member (legacy entry dropped)", members)
 	}
-	typ, err = rdb.Type(ctx, sessionIPKey(ip)).Result()
+	typ, err = rdb.Type(ctx, repo.sessionIPKey(ip)).Result()
 	if err != nil || typ != "zset" {
 		t.Fatalf("ip key type = %q err=%v, want zset after migration", typ, err)
 	}
