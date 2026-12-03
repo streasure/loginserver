@@ -2,6 +2,7 @@ package rmodel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -249,8 +250,8 @@ func (r *Repo) GetLastLoginServer(ctx context.Context, accountID string) (string
 	key := r.lastLoginServerKey(accountID)
 	val, err := rdb.Get(ctx, key).Result()
 	if err != nil {
-		// 兼容 redis.Nil（键不存在）
-		if err.Error() == "redis: nil" {
+		// 键不存在返回 redis.Nil（错误值比较，避免依赖错误文案字符串）
+		if errors.Is(err, redis.Nil) {
 			return "", nil
 		}
 		return "", err
