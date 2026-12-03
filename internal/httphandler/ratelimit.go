@@ -40,6 +40,8 @@ func newLoginRateLimiter(max int, window time.Duration, now func() time.Time) *l
 
 // allow 判定 ip 是否放行本请求。返回 (放行, 该 IP 本窗口是否首次拒绝)——
 // 调用方仅在首拒时告警，避免攻击流量刷屏日志。
+// ip 为空放行（fail-open）：无法按 IP 计数，且 gin ClientIP 对 TCP 连接恒非空，
+// 空串只在 RemoteAddr 不可解析等异常下出现——与 ACL 侧 CheckLoginIP 的空 IP 告警同口径。
 func (l *loginRateLimiter) allow(ip string) (bool, bool) {
 	if l.max <= 0 || ip == "" {
 		return true, false

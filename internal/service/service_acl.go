@@ -102,6 +102,9 @@ func (s *AclService) Init() error {
 // CheckLoginIP 登录 IP 检测：白名单放行（跳过黑名单），命中黑名单返回 ErrIPBlacklisted
 func (s *AclService) CheckLoginIP(ctx context.Context, clientIP string) error {
 	if clientIP == "" {
+		// 空 IP 无法比对黑名单（fail-open）：正常链路 sgate 恒带 IP（"unknown" 兜底），
+		// 走到这里说明上游取 IP 失败，留痕便于发现链路异常
+		tlog.Warn(ctx, "acl check login ip skipped: empty client ip")
 		return nil
 	}
 	white, err := s.IsWhitelistedIP(ctx, clientIP)
