@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/streasure/loginserver/internal/pkg/dto"
+	"github.com/streasure/loginserver/internal/rmodel"
 
 	"github.com/gin-gonic/gin"
 	"github.com/streasure/util/ugin"
@@ -33,7 +34,7 @@ func (h *Handler) ListSessions(c *gin.Context) {
 	limit := listLimit(c, sessionListDefaultLimit, sessionListMaxLimit)
 	sgateFilter := c.Query("sgateId")
 
-	sessions, err := h.repo.ListSessions(c.Request.Context(), limit, sgateFilter)
+	sessions, err := rmodel.GetRepo().ListSessions(c.Request.Context(), limit, sgateFilter)
 	if err != nil {
 		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "list sessions failed"))
 		return
@@ -51,7 +52,7 @@ func (h *Handler) ListAccountSessions(c *gin.Context) {
 		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeParamError, "accountId required"))
 		return
 	}
-	sgates, err := h.repo.SessionSgatesByAccount(c.Request.Context(), accountID)
+	sgates, err := rmodel.GetRepo().SessionSgatesByAccount(c.Request.Context(), accountID)
 	if err != nil {
 		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "lookup failed"))
 		return

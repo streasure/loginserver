@@ -52,6 +52,15 @@ func cleanupSessionKeys(t *testing.T, repo *Repo, sgateID, connID, accountID, ip
 	_, _ = rdb.Del(context.Background(), keys...).Result()
 }
 
+// TestGetRepoReturnsRegisteredInstance NewRepo 构造即登记默认实例、GetRepo
+// 取回同一实例——HTTP handler 跨包取用的契约（登记缺失 = 运行期 nil 解引用）。
+func TestGetRepoReturnsRegisteredInstance(t *testing.T) {
+	r := NewRepo("prefix-register")
+	if got := GetRepo(); got != r {
+		t.Fatalf("GetRepo=%p, want the instance built by NewRepo %p", got, r)
+	}
+}
+
 // TestGetLastLoginServer_MissingKey 键不存在返回 ("", nil)（redis.Nil 归一，
 // 不当错误上报）；空 accountID 短路同样返回空。
 func TestGetLastLoginServer_MissingKey(t *testing.T) {
