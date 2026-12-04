@@ -1,0 +1,46 @@
+package httphandler
+
+import (
+	"testing"
+
+	"github.com/streasure/loginserver/internal/config"
+
+	"github.com/streasure/util/ugin"
+)
+
+// TestRegisterRoutesRegistersAllRoutes 三域注册编排：分散到各 handler 文件的
+// registerXxxRoutes 触发后，路由表仍完整（防某域漏注册）且无重复键。
+// ugin.RegisterController 重复键 panic，本用例只可调用一次。
+func TestRegisterRoutesRegistersAllRoutes(t *testing.T) {
+	RegisterRoutes(&config.Config{})
+
+	want := []string{
+		// login 域
+		"POST /api/v1/login",
+		"POST /api/v1/version",
+		"POST /api/v1/validate/token",
+		// acl 域
+		"POST /api/v1/acl/whitelist",
+		"DELETE /api/v1/acl/whitelist",
+		"GET /api/v1/acl/whitelist",
+		"POST /api/v1/acl/blacklist",
+		"DELETE /api/v1/acl/blacklist",
+		"GET /api/v1/acl/blacklist",
+		"POST /api/v1/acl/banned-role",
+		"DELETE /api/v1/acl/banned-role",
+		"GET /api/v1/acl/banned-role",
+		"GET /api/v1/servers",
+		// session 域
+		"GET /api/v1/sessions",
+		"GET /api/v1/sessions/account",
+	}
+	mappings := ugin.GetAllMapping()
+	for _, key := range want {
+		if _, ok := mappings[key]; !ok {
+			t.Errorf("route %q not registered", key)
+		}
+	}
+	if len(mappings) != len(want) {
+		t.Errorf("registered %d routes, want %d", len(mappings), len(want))
+	}
+}

@@ -28,6 +28,11 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
   httphandler 收敛为 `Handler{cfg,repo,acl,login,rate}` + `RegisterRoutes(cfg,…)`
   取代 blank-import init 注册，rmodel 转 `Repo` 实例（函数→方法）；测试全部改
   构造注入，消除 `GetConfig().Acl.AdminIPs = …` 全局变异 hack
+- httphandler 路由注册分散到各域 handler 文件（`registerLoginRoutes` /
+  `registerAclRoutes` / `registerSessionRoutes`，就近绑定对应 Handler 方法），
+  main 只调 `RegisterRoutes(cfg)` 不再穿透 service 实参；`Handler` 解绑
+  `acl`/`login` 服务字段，业务逻辑改经 `service.GetAclService()` /
+  `service.GetLoginService()` 取用组合根装配实例（`New*` 构造即登记默认实例）
 - 会话索引 `sess:acct/ip` 落地 ZSET 正解：score=login_at，每次登录裁掉 24h
   窗口外成员——活跃账号/NAT IP 集合不再单调增长，踢人查询改 `ZRANGE`；旧版
   set 键 WRONGTYPE 删键重写（升级窗口漏踢由 BatchValidate 兜底），4 项 Redis

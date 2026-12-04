@@ -52,10 +52,12 @@ func main() {
 		return
 	}
 
-	// 服务实例装配（依赖注入）+ HTTP 路由注册（须在 gin 组件启动前完成）
+	// 服务实例装配（依赖注入）+ HTTP 路由注册（须在 gin 组件启动前完成）：
+	// New* 构造即登记默认实例，httphandler 各域路由就近注册、逻辑经
+	// service.GetAclService()/GetLoginService() 取用，main 不接触 ugin
 	aclSvc := service.NewAclService(conf)
 	loginSvc := service.NewLoginService(conf, aclSvc)
-	httphandler.RegisterRoutes(conf, aclSvc, loginSvc)
+	httphandler.RegisterRoutes(conf)
 
 	// 创建容器
 	container := component.NewContainer()

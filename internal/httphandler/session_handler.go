@@ -6,6 +6,7 @@ import (
 	"github.com/streasure/loginserver/internal/pkg/dto"
 
 	"github.com/gin-gonic/gin"
+	"github.com/streasure/util/ugin"
 	"github.com/streasure/util/uhttp"
 )
 
@@ -14,6 +15,13 @@ const (
 	sessionListDefaultLimit = 200
 	sessionListMaxLimit     = 500
 )
+
+// registerSessionRoutes 注册会话查询路由（RegisterRoutes 逐域触发）。
+func (h *Handler) registerSessionRoutes() {
+	// 会话查询（运维/admin）
+	ugin.RegisterController("/api/v1/sessions", &ugin.HttpMapping{Method: http.MethodGet, Controller: h.ListSessions})
+	ugin.RegisterController("/api/v1/sessions/account", &ugin.HttpMapping{Method: http.MethodGet, Controller: h.ListAccountSessions})
+}
 
 // ListSessions 全局会话列表（SCAN 扫码模式，运维/admin 面板用）。
 // 查询参数：limit（默认 200，最大 500）、sgateId（可选过滤）。

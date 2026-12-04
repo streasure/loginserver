@@ -75,13 +75,23 @@ type AclService struct {
 	repo     *rmodel.Repo            // Redis 数据访问（键前缀由配置注入）
 }
 
+// defaultAcl 组合根装配的 ACL 服务实例（NewAclService 构造时自动登记）。
+// HTTP handler 经 GetAclService 取用，不再向 Handler 逐字段绑定服务。
+var defaultAcl atomic.Pointer[AclService]
+
+// GetAclService 返回组合根装配的 ACL 服务（未装配返回 nil）。
+func GetAclService() *AclService { return defaultAcl.Load() }
+
 // NewAclService 构造 ACL 服务：配置由组合根显式下发（服务器列表缓存 TTL +
 // Redis 键前缀）。快照加载在组件 Init（依赖 MySQL 就绪），失败即失败启动。
+// 构造即登记为默认实例（GetAclService 取用）。
 func NewAclService(cfg *config.Config) *AclService {
-	return &AclService{
+	s := &AclService{
 		redisTTL: cfg.Acl.CacheTtl,
 		repo:     rmodel.NewRepo(cfg.ServiceKey),
 	}
+	defaultAcl.Store(s)
+	return s
 }
 
 func (s *AclService) Name() string { return "acl service" }

@@ -10,8 +10,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 	tlog "github.com/streasure/util/tlog"
+	"github.com/streasure/util/ugin"
 	"github.com/streasure/util/uhttp"
 )
+
+// registerLoginRoutes 注册登录 / 版本 / token 校验路由（RegisterRoutes 逐域触发）。
+func (h *Handler) registerLoginRoutes() {
+	ugin.RegisterController("/api/v1/login", &ugin.HttpMapping{Method: http.MethodPost, Controller: h.Login})
+	ugin.RegisterController("/api/v1/version", &ugin.HttpMapping{Method: http.MethodPost, Controller: GetVersion})
+	ugin.RegisterController("/api/v1/validate/token", &ugin.HttpMapping{Method: http.MethodPost, Controller: h.ValidateLoginToken})
+}
 
 // bindJSON 绑定并校验 JSON 请求体；失败时记录日志、写入参数错误响应并返回 false
 func bindJSON[T any](c *gin.Context, req *T) bool {
@@ -44,7 +52,7 @@ func (h *Handler) Login(c *gin.Context) {
 	}
 
 	// 登录前 IP 黑白名单检测：白名单放行（跳过黑名单），命中黑名单直接拒绝
-	if err := h.acl.CheckLoginIP(ctx, clientIP); err != nil {
+	if err := service.GetAclService().CheckLoginIP(ctx, clientIP); err != nil {
 		if errors.Is(err, service.ErrIPBlacklisted) {
 			tlog.Warn(ctx, "login blocked, ip:%s in blacklist openId:%s", clientIP, loginReq.OpenId)
 			c.JSON(http.StatusOK, uhttp.Failure(dto.CodeIpBlocked, "ip blocked"))
@@ -55,7 +63,7 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
-	loginService := h.login
+	loginService := service.GetLoginService()
 
 	accountId, err := loginService.BindAccount(ctx, loginReq.OpenId, loginReq.PtId)
 	if err != nil || len(accountId) == 0 {
@@ -65,7 +73,7 @@ func (h *Handler) Login(c *gin.Context) {
 	}
 
 	// 封禁角色检测：命中则拒绝发 token
-	if err := h.acl.CheckRole(ctx, accountId); err != nil {
+	if err := service.GetAclService().CheckRole(ctx, accountId); err != nil {
 		if errors.Is(err, service.ErrRoleBanned) {
 			tlog.Warn(ctx, "login blocked, account:%s banned", accountId)
 			c.JSON(http.StatusOK, uhttp.Failure(dto.CodeRoleBanned, "role banned"))
@@ -106,7 +114,7 @@ func (h *Handler) ValidateLoginToken(c *gin.Context) {
 		return
 	}
 
-	loginService := h.login
+	loginService := service.GetLoginService()
 
 	valid, err := loginService.ValidateLoginToken(ctx, req.AccountId, req.LoginToken)
 	if err != nil {
