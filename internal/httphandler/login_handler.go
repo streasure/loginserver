@@ -12,11 +12,14 @@ import (
 	tlog "github.com/streasure/util/tlog"
 	"github.com/streasure/util/ugin"
 	"github.com/streasure/util/uhttp"
+	"github.com/streasure/util/ulimit"
 )
 
 // registerLoginRoutes 注册登录 / 版本 / token 校验路由（RegisterRoutes 逐域触发）。
-func (h *Handler) registerLoginRoutes() {
-	ugin.RegisterController("/api/v1/login", &ugin.HttpMapping{Method: http.MethodPost, Controller: h.Login})
+// 登录路由包裹单 IP 限速守卫（超限 429，见 util/ulimit），先于 bind/ACL 执行，
+// handler 无需感知限速。
+func (h *Handler) registerLoginRoutes(loginLimiter *ulimit.Limiter) {
+	ugin.RegisterController("/api/v1/login", &ugin.HttpMapping{Method: http.MethodPost, Controller: loginLimiter.Guard(h.Login)})
 	ugin.RegisterController("/api/v1/version", &ugin.HttpMapping{Method: http.MethodPost, Controller: GetVersion})
 	ugin.RegisterController("/api/v1/validate/token", &ugin.HttpMapping{Method: http.MethodPost, Controller: h.ValidateLoginToken})
 }
@@ -34,17 +37,6 @@ func bindJSON[T any](c *gin.Context, req *T) bool {
 func (h *Handler) Login(c *gin.Context) {
 	ctx := c.Request.Context()
 	clientIP := c.ClientIP()
-
-	// 单 IP 限速（先于 bind/ACL，最省）：超限 429 拒绝，防单源刷号建号；
-	// 每 IP 每窗口仅首拒告警（rate.max 构造后只读）
-	lim := h.rate
-	if allowed, firstReject := lim.allow(clientIP); !allowed {
-		if firstReject {
-			tlog.Warn(ctx, "login rate limited ip:%s max:%d window:%s", clientIP, lim.max, loginRateWindow)
-		}
-		c.JSON(http.StatusTooManyRequests, uhttp.Failure(dto.CodeLoginRateLimited, "login rate limited"))
-		return
-	}
 
 	var loginReq dto.LoginReq
 	if !bindJSON(c, &loginReq) {

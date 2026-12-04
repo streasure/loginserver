@@ -73,6 +73,7 @@ POST /api/v1/acl/blacklist | /api/v1/acl/banned-role
   平台票据验签需外部凭证，未实施
 - **per-IP 登录限速**：`/api/v1/login` 进程内按来源 IP 固定窗口限速
   （`limits.loginRatePerIP`，默认 30 次/10s，0=关闭），超限 HTTP 429（code 1008）；
+  实现为 `util/ulimit` 路由守卫（注册处包裹，先于 bind/ACL 执行）；
   计数表有界（8192：先清过期窗口、仍满整表清零），来源 `ClientIP()`（受
   `acl.trustedProxies` 约束，XFF 伪造绕不过）；每 IP 每窗口仅首拒告警防刷屏；
   压测配置置 0（压测机单 IP 高频）；gRPC 校验与 validate 接口不在限速面内

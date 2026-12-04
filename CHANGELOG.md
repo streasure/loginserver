@@ -10,7 +10,7 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 - `/api/v1/login` 单 IP 固定窗口限速（`limits.loginRatePerIP`，默认 30 次/10s，
   0=关闭）：超限 HTTP 429（code 1008）、限速先于 bind/ACL、每 IP 每窗口仅首拒
   告警；计数表有界 8192（先清过期窗口、仍满整表清零，防随机 IP 打爆）；压测配置
-  置 0；5 项单测（关闭/窗口/清过期/满表有界/429 集成）
+  置 0；留守 429+code 1008 路由契约单测（限速核心单测随抽取迁往 util/ulimit）
 
 - `ValidateLoginTokenWithIP`：gRPC 单条校验与 BatchValidate 先过 IP 黑名单
   （快照 O(1) 短路、不碰 Redis，故障 fail-closed），封禁 IP 纳入周期兜底
@@ -21,6 +21,10 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 单 IP 登录限速抽为 `util/ulimit` 通用件（按 key 固定窗口 + gin 路由守卫，
+  429 status/code/message 走通用配置）：`loginRateLimiter` 与其 5 项核心单测迁往
+  util，登录路由注册处包裹 `Guard`，`Login` handler 不再感知限速，
+  `Handler` 收敛为 `{cfg}`
 - `GetConfig` 全局取用改显式传参（DI）：`config.LoadConfig` 直接返回
   `(*Config, error)`，删除 `GetConfig`/`_defaultConfig`；组合根 main 持实例沿
   构造下发（`NewAclService/NewLoginService/NewLoginGrpcServer/NewRepo/
