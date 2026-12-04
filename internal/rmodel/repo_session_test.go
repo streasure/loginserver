@@ -52,6 +52,59 @@ func cleanupSessionKeys(t *testing.T, repo *Repo, sgateID, connID, accountID, ip
 	_, _ = rdb.Del(context.Background(), keys...).Result()
 }
 
+// TestGetLastLoginServer_MissingKey 键不存在返回 ("", nil)（redis.Nil 归一，
+// 不当错误上报）；空 accountID 短路同样返回空。
+func TestGetLastLoginServer_MissingKey(t *testing.T) {
+	setupSessionRedis(t)
+	ctx := context.Background()
+	repo := testRepo()
+	accountID := "acct-last-missing"
+	t.Cleanup(func() {
+		if rdb, err := GetRedisClient(); err == nil {
+			_ = rdb.Del(ctx, repo.lastLoginServerKey(accountID)).Err()
+		}
+	})
+	if rdb, err := GetRedisClient(); err == nil {
+		_ = rdb.Del(ctx, repo.lastLoginServerKey(accountID)).Err() // 确保键不存在
+	}
+
+	got, err := repo.GetLastLoginServer(ctx, accountID)
+	if err != nil {
+		t.Fatalf("missing key should return nil error, got %v", err)
+	}
+	if got != "" {
+		t.Fatalf("missing key = %q, want empty", got)
+	}
+	if got, err := repo.GetLastLoginServer(ctx, ""); err != nil || got != "" {
+		t.Fatalf("empty accountID = (%q, %v), want empty with nil error", got, err)
+	}
+}
+
+// TestGetLastLoginServer_RoundTrip 写入后可读回（非 Nil 路径）。
+func TestGetLastLoginServer_RoundTrip(t *testing.T) {
+	setupSessionRedis(t)
+	ctx := context.Background()
+	repo := testRepo()
+	accountID := "acct-last-round"
+	serverID := "logic:zone:9"
+	t.Cleanup(func() {
+		if rdb, err := GetRedisClient(); err == nil {
+			_ = rdb.Del(ctx, repo.lastLoginServerKey(accountID)).Err()
+		}
+	})
+
+	if err := repo.SetLastLoginServer(ctx, accountID, serverID); err != nil {
+		t.Fatalf("SetLastLoginServer: %v", err)
+	}
+	got, err := repo.GetLastLoginServer(ctx, accountID)
+	if err != nil {
+		t.Fatalf("GetLastLoginServer: %v", err)
+	}
+	if got != serverID {
+		t.Fatalf("got %q, want %q", got, serverID)
+	}
+}
+
 // TestWriteSession_ZSetIndex 写入即建 zset 索引：acct/ip 两键按 score 记成员，
 // 踢人路由查询能解析出去重后的 sgateId。
 func TestWriteSession_ZSetIndex(t *testing.T) {
