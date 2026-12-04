@@ -117,6 +117,25 @@ func sourceIP(i int) string {
 	return fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255)
 }
 
+// TestLoginRateLimiterEmptyIPFailOpen 空 IP 放行（fail-open）且不建表：
+// 无法按 IP 计数的异常场景不应拒绝请求，也不污染有界限速表。
+func TestLoginRateLimiterEmptyIPFailOpen(t *testing.T) {
+	clk := &fakeClock{t: time.Unix(1700000000, 0)}
+	l := newLoginRateLimiter(1, 10*time.Second, clk.now)
+	for i := 0; i < 100; i++ {
+		ok, first := l.allow("")
+		if !ok || first {
+			t.Fatalf("request %d: ok=%v first=%v, want always allow quietly", i, ok, first)
+		}
+	}
+	l.mu.Lock()
+	size := len(l.entries)
+	l.mu.Unlock()
+	if size != 0 {
+		t.Fatalf("empty ip must not create entries, got %d", size)
+	}
+}
+
 // TestLoginHandler_RateLimited 限速先于业务处理：首请求穿过限速（落在参数绑定
 // 失败上），次请求超限回 429 + code 1008（不触碰 ACL/DB/Redis）。
 func TestLoginHandler_RateLimited(t *testing.T) {
