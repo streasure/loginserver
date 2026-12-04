@@ -27,3 +27,16 @@ func TestValidateLoginTokenWithIP_BlockedIPShortCircuits(t *testing.T) {
 		t.Fatal("blacklisted ip must be invalid")
 	}
 }
+
+// TestGetServiceReturnsRegisteredInstance New 构造即登记默认实例、Get 取回
+// 同一实例——HTTP handler 跨包取用的契约（登记缺失 = 运行期 nil 解引用）。
+func TestGetServiceReturnsRegisteredInstance(t *testing.T) {
+	acl := NewAclService(&config.Config{})
+	if got := GetAclService(); got != acl {
+		t.Fatalf("GetAclService=%p, want the instance built by NewAclService %p", got, acl)
+	}
+	login := NewLoginService(&config.Config{}, acl)
+	if got := GetLoginService(); got != login {
+		t.Fatalf("GetLoginService=%p, want the instance built by NewLoginService %p", got, login)
+	}
+}
