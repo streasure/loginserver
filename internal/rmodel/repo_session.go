@@ -3,7 +3,6 @@ package rmodel
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -25,8 +24,6 @@ import (
 //     活跃账号/活跃 NAT IP 的集合不再单调增长；停止登录 24h 后整键过期；
 //   - 超 24h 长在线会话会被裁出索引（与 conn hash 24h 过期同口径）：死条目与
 //     无效 Kick 无副作用，漏踢由 BatchValidate 周期安全网兜底；
-//   - 升级前的旧版 set 键：ZAdd 报 WRONGTYPE，删键重写一次（旧索引条目丢失至
-//     该会话下次登录重建，同样由 BatchValidate 兜底）；
 //   - 断连无 ZREM：sgate 不反向通知（设计取舍）。
 //
 // 封禁时 ZRANGE 解析 sgateId 去重后下发 Kick（纯 IP 精确索引，不支持网段）。
@@ -51,7 +48,7 @@ func sessionMember(sgateID, connID string) string {
 
 // WriteSession 写入会话缓存（pipeline 原子提交，TTL 24h）。
 // acct/ip 为 zset：ZAdd 记 score=login_at + ZRemRangeByScore 裁掉 24h 窗口外
-// 成员（活跃索引有界），Expire 续期；旧版 set 键 WRONGTYPE 时删键重写一次。
+// 成员（活跃索引有界），Expire 续期。
 // 失败不影响登录主流程（调用方 best-effort 记日志）。
 func (r *Repo) WriteSession(ctx context.Context, sgateID, connID, accountID, ip string) error {
 	if sgateID == "" || connID == "" || accountID == "" {
@@ -93,24 +90,7 @@ func (r *Repo) WriteSession(ctx context.Context, sgateID, connID, accountID, ip 
 		return err
 	}
 
-	err = write()
-	if err != nil && isWrongTypeError(err) {
-		// 旧版 set 索引迁移（升级前部署遗留）：删旧键重写一次，见头注释
-		keys := []string{acctKey}
-		if ip != "" {
-			keys = append(keys, ipKey)
-		}
-		if _, derr := rdb.Del(ctx, keys...).Result(); derr != nil {
-			return fmt.Errorf("migrate legacy session index: %w (write: %v)", derr, err)
-		}
-		err = write()
-	}
-	return err
-}
-
-// isWrongTypeError 识别 Redis WRONGTYPE（旧版 set 键与 zset 写入冲突）。
-func isWrongTypeError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "WRONGTYPE")
+	return write()
 }
 
 // sessionSgates 从 zset 成员解析去重后的 sgateId 列表（成员格式 {sgateId}:{connId}）。

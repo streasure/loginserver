@@ -46,9 +46,8 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
   `service.GetLoginService()` 取用组合根装配实例（`New*` 构造即登记默认实例），
   `repo` 字段同改 `rmodel.GetRepo()`，`Handler` 收敛为 `{cfg,rate}`
 - 会话索引 `sess:acct/ip` 落地 ZSET 正解：score=login_at，每次登录裁掉 24h
-  窗口外成员——活跃账号/NAT IP 集合不再单调增长，踢人查询改 `ZRANGE`；旧版
-  set 键 WRONGTYPE 删键重写（升级窗口漏踢由 BatchValidate 兜底），4 项 Redis
-  实测单测（写入/去重续期/裁剪/迁移）；docs §2/§3.1/§7 与 README 同步
+  窗口外成员——活跃账号/NAT IP 集合不再单调增长，踢人查询改 `ZRANGE`，4 项 Redis
+  实测单测（写入/去重续期/裁剪）；docs §2/§3.1/§7 与 README 同步
 - dmodel 迁移 `util/ugorm/dao` 泛型 BaseDao（`6d532e8`）+ 纯函数/表名单测（`7657245`）
 - 管理接口鉴权 adminToken → yaml 来源 IP 白名单 `acl.adminIPs`（`cb15262`），
   空配置一律拒绝 fail-closed（`54dabad`）
@@ -62,6 +61,10 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 ### Removed
 
 - 移除 ACL prometheus 指标及全部依赖（`f84089f`）
+- 移除会话索引旧 set 键 WRONGTYPE 迁移（`WriteSession` 删键重写一次 +
+  `isWrongTypeError` + `TestWriteSession_MigratesLegacySet`）——历史兼容路径，
+  升级窗口早已过去；残留旧 set 键的处置交由运维清键（漏踢仍由 BatchValidate
+  周期安全网兜底）
 - 删 `RemoveSession` gRPC（`41c48ab`）、死代码与重复逻辑清理
   （`6d9e136`/`2f57b7d`/`ec88b8a`）
 - 项目整理：删过程性脚本与一次性工具（`e2e_smoke.ps1`、`grpc_admin`、

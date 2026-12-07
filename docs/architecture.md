@@ -33,9 +33,7 @@ sgate 退化为纯执行器（暴露 Kick gRPC，本地查表踢连接）；**�
   `ZRemRangeByScore` 裁掉 score 早于 24h 的成员 + `Expire` 续期 24h——成员只
   覆盖「最近 24h 内登录过」的会话，活跃账号/活跃 NAT IP 的集合**不再单调增长**；
   停止登录 24h 后整键过期。超 24h 长在线会话被裁出索引（与 conn hash 过期同
-  口径），死条目/无效 Kick 无副作用、漏踢由 BatchValidate 周期安全网兜底；
-  升级前的旧版 set 键 `ZAdd` 报 WRONGTYPE 时删键重写（旧条目丢失至该会话下次
-  登录重建，同由 BatchValidate 兜底）
+  口径），死条目/无效 Kick 无副作用、漏踢由 BatchValidate 周期安全网兜底
 
 ## 3. 封禁链路
 
