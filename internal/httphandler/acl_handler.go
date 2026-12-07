@@ -64,9 +64,9 @@ func (h *Handler) adminGuard(next gin.HandlerFunc) gin.HandlerFunc {
 	}
 }
 
-// aclOpFailed 统一写增删失败响应。失败日志不带操作名：生产 tlog 配置
-// stacktrace.level=error 会附加调用栈（含 (*Handler).方法 帧），已足够定位
-// 具体路由；响应 message 同理固定（调用方知道自己请求的接口，code 为权威）。
+// aclOpFailed 统一写增删失败响应。失败日志不带操作名：tlog 对 error 及以上
+// 日志恒定附加调用栈（含 (*Handler).方法 帧），已足够定位具体路由；
+// 响应 message 同理固定（调用方知道自己请求的接口，code 为权威）。
 func aclOpFailed(c *gin.Context, err error) {
 	tlog.Error(c.Request.Context(), "acl failed err:%v", err)
 	if errors.Is(err, dmodel.ErrInvalidIP) {

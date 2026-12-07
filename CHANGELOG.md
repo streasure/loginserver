@@ -24,7 +24,7 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 - 管理接口公共段收敛：`handleAdminMutate`/`handleAdminList` 降为 `(c, fn)` 两参
   （`checkAdminIP` 提升为注册处 `adminGuard` 守卫统一包裹，与登录限速 Guard 同
   范式，session 两处手工准入同改）；失败日志/响应不再携带 op/name 参数——
-  日志靠生产 tlog `stacktrace.level=error` 附加的调用栈定位具体路由，响应
+  日志靠 tlog error 级恒定附加的调用栈定位具体路由，响应
   message 固定为 `operation failed`（code 为权威，调用方知自身接口）；失败
   响应 message 由描述性文本（`add whitelist ip failed` 等）改为固定文案
   （无测试/文档依赖该文本）
