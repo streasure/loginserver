@@ -23,10 +23,11 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 - 管理接口公共段收敛：`handleAdminMutate`/`handleAdminList` 降为 `(c, fn)` 两参
   （`checkAdminIP` 提升为注册处 `adminGuard` 守卫统一包裹，与登录限速 Guard 同
-  范式，session 两处手工准入同改），操作名经 `fnOpName` 自动取 fn 函数名
-  （闭包取定义处方法名、方法值剥 `-fm`），业务调用点从 4 实参减到 2 实参且
-  不再感知准入；失败响应 message 由描述性文本（`add whitelist ip failed` 等）
-  改为函数名（`AddWhitelistIP failed`），日志同理（无测试/文档依赖该文本）
+  范式，session 两处手工准入同改）；失败日志/响应不再携带 op/name 参数——
+  日志靠生产 tlog `stacktrace.level=error` 附加的调用栈定位具体路由，响应
+  message 固定为 `operation failed`（code 为权威，调用方知自身接口）；失败
+  响应 message 由描述性文本（`add whitelist ip failed` 等）改为固定文案
+  （无测试/文档依赖该文本）
 - 单 IP 登录限速抽为 `util/ulimit` 通用件（按 key 固定窗口 + gin 路由守卫，
   429 status/code/message 走通用配置）：`loginRateLimiter` 与其 5 项核心单测迁往
   util，登录路由注册处包裹 `Guard`，`Login` handler 不再感知限速，

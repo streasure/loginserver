@@ -70,45 +70,6 @@ func TestCheckAdminIPFailClosed(t *testing.T) {
 	}
 }
 
-// TestFnOpName 操作名自动解析契约（handleAdminMutate/handleAdminList 据此免传
-// op/name）：调用方方法内闭包取定义处方法名，方法值取方法名，nil 兜底 "op"。
-func TestFnOpName(t *testing.T) { // 闭包形态：本测试函数内的字面量 → "TestFnOpName.func1" → TestFnOpName
-	closure := func() {}
-	if got := fnOpName(closure); got != "TestFnOpName" {
-		t.Errorf("closure op name = %q, want %q", got, "TestFnOpName")
-	}
-
-	// 方法值形态：...(*Handler).ListServers-fm → ListServers
-	h := &Handler{}
-	if got := fnOpName(h.ListServers); got != "ListServers" {
-		t.Errorf("method value op name = %q, want %q", got, "ListServers")
-	}
-
-	// 包级函数形态：末段即函数名
-	if got := fnOpName(listLimit); got != "listLimit" {
-		t.Errorf("func op name = %q, want %q", got, "listLimit")
-	}
-
-	// nil 兜底
-	if got := fnOpName(nil); got != "op" {
-		t.Errorf("nil op name = %q, want %q", got, "op")
-	}
-}
-
-// TestIsClosureSuffix 闭包序号后缀判定：func+纯数字才剥离，funcXxx 普通函数名不误判
-func TestIsClosureSuffix(t *testing.T) {
-	for _, s := range []string{"func1", "func12"} {
-		if !isClosureSuffix(s) {
-			t.Errorf("%q must be treated as closure suffix", s)
-		}
-	}
-	for _, s := range []string{"func", "functional", "func1x", "Func1", "fn"} {
-		if isClosureSuffix(s) {
-			t.Errorf("%q must NOT be treated as closure suffix", s)
-		}
-	}
-}
-
 // TestAdminGuard 注册处守卫契约：未命中白名单写 403 且不执行 next（fail-closed），
 // 命中放行并执行 next——管理路由的准入由此在注册处统一完成，业务 handler 不感知。
 func TestAdminGuard(t *testing.T) {

@@ -5,10 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
-	"reflect"
-	"runtime"
 	"strconv"
-	"strings"
 
 	"github.com/streasure/loginserver/internal/dmodel"
 	"github.com/streasure/loginserver/internal/pkg/dto"
@@ -67,88 +64,40 @@ func (h *Handler) adminGuard(next gin.HandlerFunc) gin.HandlerFunc {
 	}
 }
 
-// aclOpFailed 统一写增删失败响应
-func aclOpFailed(c *gin.Context, op string, err error) {
-	tlog.Error(c.Request.Context(), "acl %s failed err:%v", op, err)
+// aclOpFailed 统一写增删失败响应。失败日志不带操作名：生产 tlog 配置
+// stacktrace.level=error 会附加调用栈（含 (*Handler).方法 帧），已足够定位
+// 具体路由；响应 message 同理固定（调用方知道自己请求的接口，code 为权威）。
+func aclOpFailed(c *gin.Context, err error) {
+	tlog.Error(c.Request.Context(), "acl failed err:%v", err)
 	if errors.Is(err, dmodel.ErrInvalidIP) {
 		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeParamError, "invalid ip"))
 		return
 	}
-	c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, op+" failed"))
-}
-
-// fnOpName 取 fn 的函数名作为操作名（日志与失败响应用），使 handleAdminMutate/
-// handleAdminList 调用方无需再传 op/name。命名约定：调用方方法内的闭包恒命名为
-// "包.(*T).方法.funcN"，方法值恒命名为 "包.(*T).方法-fm"——剥除后缀后回退/截取
-// 最后一段即操作名；取不到时兜底 "op"。
-func fnOpName(fn any) string {
-	const fallback = "op"
-	if fn == nil {
-		return fallback
-	}
-	p := runtime.FuncForPC(reflect.ValueOf(fn).Pointer())
-	if p == nil {
-		return fallback
-	}
-	name := p.Name()
-	name = strings.TrimSuffix(name, "-fm")
-	if i := strings.LastIndexByte(name, '.'); i >= 0 {
-		base := name[i+1:]
-		if isClosureSuffix(base) {
-			// 闭包：回退到定义处函数名一段（...(*T).方法.funcN → 方法）
-			name = name[:i]
-			if j := strings.LastIndexByte(name, '.'); j >= 0 {
-				name = name[j+1:]
-			}
-		} else {
-			name = base
-		}
-	}
-	if name == "" {
-		return fallback
-	}
-	return name
-}
-
-// isClosureSuffix 判断段名是否为编译器闭包序号后缀（func + 纯数字，
-// 避免误判 funcXxx 形态的普通包级函数名）
-func isClosureSuffix(s string) bool {
-	if len(s) <= 4 || !strings.HasPrefix(s, "func") {
-		return false
-	}
-	for i := 4; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
+	c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "operation failed"))
 }
 
 // handleAdminMutate 管理接口写操作公共段：绑定请求体 → 执行 → 统一响应。
-// 来源 IP 白名单准入由注册处 adminGuard 完成（先于本函数）；操作名自动取
-// fn 函数名（见 fnOpName），调用方无需再传 op。fn 返回 ErrInvalidIP 按
-// 参数错误响应，其余按操作失败响应。
+// 来源 IP 白名单准入由注册处 adminGuard 完成（先于本函数）。fn 返回
+// ErrInvalidIP 按参数错误响应，其余按操作失败响应。
 func handleAdminMutate[T any](c *gin.Context, fn func(ctx context.Context, req *T) error) {
 	var req T
 	if !bindJSON(c, &req) {
 		return
 	}
 	if err := fn(c.Request.Context(), &req); err != nil {
-		aclOpFailed(c, fnOpName(fn), err)
+		aclOpFailed(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, uhttp.Success(true))
 }
 
 // handleAdminList 管理接口列表公共段：解析 limit → 拉取 → 统一响应。
-// 来源 IP 白名单准入由注册处 adminGuard 完成（先于本函数）；列表名自动取
-// fn 函数名（见 fnOpName），调用方无需再传 name。
+// 来源 IP 白名单准入由注册处 adminGuard 完成（先于本函数）。
 func handleAdminList[T any](c *gin.Context, fn func(ctx context.Context, limit int) ([]T, error)) {
-	name := fnOpName(fn)
 	rows, err := fn(c.Request.Context(), listLimit(c, aclListDefaultLimit, aclListMaxLimit))
 	if err != nil {
-		tlog.Error(c.Request.Context(), "acl %s failed err:%v", name, err)
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, name+" failed"))
+		tlog.Error(c.Request.Context(), "acl list failed err:%v", err)
+		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "operation failed"))
 		return
 	}
 	c.JSON(http.StatusOK, uhttp.Success(rows))
