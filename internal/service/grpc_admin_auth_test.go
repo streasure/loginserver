@@ -17,11 +17,12 @@ func peerCtx(ip string) context.Context {
 	})
 }
 
-// newTestAdminIntercept 用注入配置构造管理准入拦截器（替代原全局配置读取）
+// newTestAdminIntercept 登记配置后构造管理准入拦截器（配置经 config.Get 全局取用）
 func newTestAdminIntercept(adminIPs []string) grpc.UnaryServerInterceptor {
-	return AdminAuthUnaryInterceptor(&config.Config{
+	config.Set(&config.Config{
 		Acl: config.AclConfig{AdminIPs: adminIPs},
 	})
+	return AdminAuthUnaryInterceptor()
 }
 
 func TestAdminAuthUnaryInterceptor(t *testing.T) {

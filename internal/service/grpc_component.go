@@ -22,8 +22,10 @@ type LoginGrpcServer struct {
 	server *ugrpc.Server
 }
 
-func NewLoginGrpcServer(cfg *config.Config, login *LoginService) *LoginGrpcServer {
+// NewLoginGrpcServer 构造 gRPC 服务组件（配置取全局登记实例）。
+func NewLoginGrpcServer(login *LoginService) *LoginGrpcServer {
 	s := &LoginGrpcServer{}
+	cfg := config.Get()
 
 	// gRPC 服务端口为 0 时按配置禁用，不创建服务器
 	if cfg.Ports.GrpcServiceAddr == 0 {
@@ -48,7 +50,7 @@ func NewLoginGrpcServer(cfg *config.Config, login *LoginService) *LoginGrpcServe
 		ugrpc.WithServerId(cfg.ServerId),
 		ugrpc.WithHealth(true),
 		ugrpc.WithAPM(false), // 与 HTTP 侧一致，关闭 APM 全链路追踪
-		ugrpc.WithGrpcOptions(grpc.ChainUnaryInterceptor(uload.UnaryServerInterceptor(), AdminAuthUnaryInterceptor(cfg))),
+		ugrpc.WithGrpcOptions(grpc.ChainUnaryInterceptor(uload.UnaryServerInterceptor(), AdminAuthUnaryInterceptor())),
 	)
 
 	// 注册业务 handler

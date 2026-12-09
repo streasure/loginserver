@@ -88,11 +88,11 @@ func GetServersCacheTTL() time.Duration {
 	return time.Duration(serversCacheTTL.Load())
 }
 
-// NewAclService 构造 ACL 服务：登记服务器列表缓存 TTL（配置由组合根显式下发）。
+// NewAclService 构造 ACL 服务：登记服务器列表缓存 TTL（配置取全局登记实例）。
 // 快照加载在组件 Start（两阶段容器保证此时 MySQL 已建连），失败即失败启动。
 // 构造即登记为默认实例（GetAclService 取用）。
-func NewAclService(cfg *config.Config) *AclService {
-	serversCacheTTL.Store(int64(cfg.Acl.CacheTtl))
+func NewAclService() *AclService {
+	serversCacheTTL.Store(int64(config.Get().Acl.CacheTtl))
 	s := &AclService{}
 	defaultAcl.Store(s)
 	return s

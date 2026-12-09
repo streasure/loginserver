@@ -20,8 +20,9 @@ import (
 )
 
 // LoginService 登录业务逻辑（loginToken 签发/校验 + 账号绑定）。
-// 配置与 ACL 依赖由组合根显式下发（NewLoginService）；构造即登记默认实例，
-// 跨包（HTTP handler）经 GetLoginService 取用，不向调用方逐字段注入。
+// 配置取全局登记实例（config.Get），ACL 依赖由组合根显式下发（NewLoginService）；
+// 构造即登记默认实例，跨包（HTTP handler）经 GetLoginService 取用，
+// 不向调用方逐字段注入。
 type LoginService struct {
 	cfg   *config.Config // Limits：token 有效期 / 校验缓存窗口
 	acl   *AclService    // 封禁检测（IP 黑白名单 / 封禁角色）
@@ -37,11 +38,11 @@ var defaultLogin atomic.Pointer[LoginService]
 // GetLoginService 返回组合根装配的登录服务（未装配返回 nil）。
 func GetLoginService() *LoginService { return defaultLogin.Load() }
 
-// NewLoginService 构造登录服务（cfg 与 ACL 服务由组合根显式下发）。
+// NewLoginService 构造登录服务（配置取全局登记实例，ACL 服务由组合根显式下发）。
 // 构造即登记为默认实例（GetLoginService 取用）。
-func NewLoginService(cfg *config.Config, acl *AclService) *LoginService {
+func NewLoginService(acl *AclService) *LoginService {
 	s := &LoginService{
-		cfg: cfg,
+		cfg: config.Get(),
 		acl: acl,
 	}
 	defaultLogin.Store(s)

@@ -9,9 +9,10 @@ import (
 	"github.com/streasure/util/uetcd"
 )
 
-// NewEtcdComponent 创建 etcd 注册中心组件（cfg 由组合根显式下发）。
+// NewEtcdComponent 创建 etcd 注册中心组件（配置取全局登记实例）。
 // 服务身份与通告地址直接从 config 构建，不依赖其他组件。
-func NewEtcdComponent(cfg *config.Config) (*uetcd.Component, error) {
+func NewEtcdComponent() (*uetcd.Component, error) {
+	cfg := config.Get()
 	if len(cfg.Etcd.Endpoints) == 0 {
 		return nil, fmt.Errorf("etcd endpoints is empty")
 	}

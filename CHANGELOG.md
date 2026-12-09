@@ -21,6 +21,12 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 配置获取收敛为全局单一口径：仓内构造全部去掉 `*config.Config` 参数
+  （NewAclService/NewLoginService/NewLoginGrpcServer/AdminAuthUnaryInterceptor/
+  RegisterSgateClients/NewEtcdComponent/NewRepo），构造内 `config.Get()`
+  取用；`Get` 未登记即 panic（fail-fast，装配顺序错误在首个取用点暴露而非
+  深处 nil 解引用）。main 不再向仓内构造下发配置，仅向 util 组件
+  （uperf/uredis/ugorm/ugin 等）传配置值——util 无法引用本仓 config 包
 - 哨兵错误集中到新包 `internal/errcode`：`ErrIPBlacklisted`/`ErrRoleBanned`
   （原定义于 service）与 `ErrInvalidIP`/`ErrInvalidRoleID`（原定义于 dmodel）
   统一收口到 `errorcode.go`，dmodel/service/httphandler 一律 `errcode.` 取用；

@@ -91,14 +91,22 @@ func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 	return false
 }
 
-// defaultConfig 组合根加载的全局配置：LoadConfig 加载即登记，消费点经
-// Get 跨包直读（httphandler 等），免逐层传参；未加载返回 nil。
+// defaultConfig 组合根加载的全局配置：LoadConfig 加载即登记，仓内消费点
+// 一律经 Get 跨包取用（构造函数不收 *config.Config 参数），未登记返回 nil。
 var defaultConfig atomic.Pointer[Config]
 
-// Get 返回已登记的全局配置；未加载返回 nil。
-func Get() *Config { return defaultConfig.Load() }
+// Get 返回已登记的全局配置。LoadConfig 未调用即 panic（fail-fast）——
+// 装配顺序错误在首个取用点立即暴露，而不是留一个 nil 解引用在深处。
+func Get() *Config {
+	cfg := defaultConfig.Load()
+	if cfg == nil {
+		panic("config: Get called before LoadConfig")
+	}
+	return cfg
+}
 
 // Set 登记全局配置（LoadConfig 加载后自动调用；测试可直接登记）。
+// 运行期不得改写——配置在装配期定死，无热更新语义。
 func Set(cfg *Config) { defaultConfig.Store(cfg) }
 
 // LoadConfig 加载配置文件，返回配置实例并登记为全局配置（Get 取用）。

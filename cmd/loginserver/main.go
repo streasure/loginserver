@@ -53,14 +53,14 @@ func main() {
 		return
 	}
 
-	// 服务实例装配（依赖注入）+ HTTP 路由注册（须在 gin 组件启动前完成）：
-	// LoadConfig 已登记全局配置，httphandler 经 config.Get() 取用、各域路由
-	// 就近注册，业务经 service.GetAclService()/GetLoginService() 取用，main
-	// 不接触 ugin；Redis 数据访问在此构建一次（键前缀取 ServiceKey），逻辑层
-	// 经 rmodel.GetRepo() 取用，不内嵌为各 service 字段
-	rmodel.NewRepo(conf.ServiceKey)
-	aclSvc := service.NewAclService(conf)
-	loginSvc := service.NewLoginService(conf, aclSvc)
+	// 服务实例装配 + HTTP 路由注册（须在 gin 组件启动前完成）：
+	// LoadConfig 已登记全局配置，仓内构造一律 config.Get() 取用、不收配置参数，
+	// httphandler 各域路由就近注册，业务经 service.GetAclService()/GetLoginService()
+	// 取用，main 不接触 ugin；Redis 数据访问在此构建一次（键前缀取 ServiceKey），
+	// 逻辑层经 rmodel.GetRepo() 取用，不内嵌为各 service 字段
+	rmodel.NewRepo()
+	aclSvc := service.NewAclService()
+	loginSvc := service.NewLoginService(aclSvc)
 	httphandler.RegisterRoutes()
 
 	// 创建容器
@@ -91,11 +91,11 @@ func main() {
 	container.Add(aclSvc)
 
 	// gRPC 业务组件
-	rpcServer := service.NewLoginGrpcServer(conf, loginSvc)
+	rpcServer := service.NewLoginGrpcServer(loginSvc)
 	container.Add(rpcServer)
 
 	// etcd
-	etcdComp, err := internalcomponent.NewEtcdComponent(conf)
+	etcdComp, err := internalcomponent.NewEtcdComponent()
 	if err != nil {
 		tlog.Error(context.TODO(), "create etcd component failed:%v", err)
 		return
@@ -105,7 +105,7 @@ func main() {
 	// SGATE Kick 客户端注册（单向 Kick 模型：封禁落库后按坐标取 sgate 客户端下发
 	// KickIP/KickAccounts）。注册即建发现与连接池，发现不可用即启动失败；
 	// 注册表挂容器，退出时一次性关闭全部连接与发现
-	if err := service.RegisterSgateClients(conf); err != nil {
+	if err := service.RegisterSgateClients(); err != nil {
 		tlog.Error(context.TODO(), "register sgate clients failed:%v", err)
 		return
 	}

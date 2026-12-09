@@ -27,9 +27,11 @@ var sgateKick *udiscovery.Client[protoGw.KickServiceClient]
 // RegisterSgateClients 注册 SGATE Kick 客户端句柄（main 装配期调用，
 // 发现不可用即启动失败）。拨号经 JSONAddr 预设收敛：sgate 自注册的 JSON
 // 复合地址自动取 gRPC 拨号口；内网可达性由系统设置层网段限制收口。
+// 配置取全局登记实例。
 //
 // 客户端类型由首参 NewKickServiceClient 推导，调用面零泛型语法。
-func RegisterSgateClients(cfg *config.Config) error {
+func RegisterSgateClients() error {
+	cfg := config.Get()
 	h, err := udiscovery.Dial(protoGw.NewKickServiceClient, udiscovery.ClientSpec{
 		Belong:     cfg.Belong,
 		ServerType: sgateServerType,
