@@ -31,7 +31,6 @@ type Config struct {
 	Load   uload.Config   `yaml:"load"` // 自适应准入控制（整机 CPU/内存边界），经 LoadComponent 接入 + WithPreMiddleware 注入，全 0 边界时惰性不生效
 	Db     ugorm.Config   `yaml:"db"`   // 业务库（白/黑名单、封禁角色、服务器列表），yaml 形态对齐 ugorm.Config
 	Acl    AclConfig      `yaml:"acl"`  // 黑白名单/封禁检测的缓存与管理接口配置
-	Sgate  SgateConfig    `yaml:"sgate"`
 
 	// ServiceKey 唯一服务键：{belong}/{serverType}:{zone}（udiscovery.JoinServiceID
 	// 约定，serverType 取 protocol enums）。gin 组件名、Redis 业务键前缀、etcd
@@ -46,12 +45,6 @@ func (c *Config) Uetcd() uetcd.Config {
 		Endpoints:     c.Etcd.Endpoints,
 		ServicePrefix: c.Etcd.ServicePrefix,
 	}
-}
-
-// SgateConfig loginserver → sgate 的 Kick 联动配置（单向 Kick 模型）
-type SgateConfig struct {
-	// InternalToken Kick RPC 客户端携带的 token（sgate 侧 kickInternalToken 校验同值）
-	InternalToken string `yaml:"internalToken"`
 }
 
 type Ports struct {
@@ -162,11 +155,6 @@ func validate(cfg *Config) error {
 		if _, err := netip.ParseAddr(ip); err != nil {
 			return fmt.Errorf("acl.adminIPs %q is not a valid IP", ip)
 		}
-	}
-	// sgate.internalToken 是封禁踢人链路（KickIP/KickAccounts）的内部鉴权凭据：
-	// 空值会导致拨号后全部 Kick 被 sgate 拒绝（封禁踢人静默失效），必须启动即失败
-	if cfg.Sgate.InternalToken == "" {
-		return errors.New("sgate.internalToken is required")
 	}
 	for _, proxy := range cfg.Acl.TrustedProxies {
 		if _, err := netip.ParseAddr(proxy); err != nil {

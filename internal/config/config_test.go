@@ -43,9 +43,6 @@ db:
 acl:
   cacheTtl: 5m
   adminIPs: ["127.0.0.1", "::1"]
-
-sgate:
-  internalToken: "test-sgate-internal-token"
 `
 
 // 默认 redis 段：实例 + 读写超时（连接池参数未配置 → 0/空 = uredis 默认值）

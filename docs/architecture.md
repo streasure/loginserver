@@ -96,7 +96,7 @@ items 携带 `client_ip`，**IP 黑名单同为周期兜底对象**：封禁 IP 
 
 - **SgateClientPool**：`ugrpc.Pool[protoKick.KickClient]`，源为 etcd `SGATE:{zone}`
   Discovery（sgate 自注册 JSON 地址，经地址变换解析出 gRPC 拨号地址）
-- 鉴权：单一 `x-internal-token`（loginserver 拨号携带 / sgate 校验，配置同值）
+- 可达性：内网网段限制（系统设置层）收口
 - sgate 侧踢人动作统一为 `kickConn`：先发 KickNotify 再关闭（SendThenClose 保证
   客户端收到通知后才断连），登出/维护/Kick RPC 共用
 

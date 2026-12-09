@@ -43,7 +43,6 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 | `limits.loginTokenExpireSeconds` | >0（默认 `86400`） | loginToken 有效期（秒） |
 | `acl.cacheTtl` | >0（默认 `5m`） | 服务器列表 Redis 缓存 TTL |
 | `acl.adminIPs` | 非空（至少 1 条合法纯 IP） | 管理接口来源 IP 白名单（HTTP 管理接口 + gRPC 管理类 RPC 共用，仅精确 IP 不支持网段），空 = 拒绝全部 |
-| `sgate.internalToken` | 非空 | 封禁踢人 Kick RPC 内部鉴权，**必须与 sgate 侧 `kickInternalToken` 同值**，否则封禁踢人静默失效 |
 
 **可选项与默认值**（未配置即用默认，完整形态见 `config/loginserver.yaml` 行内注释）：
 
@@ -59,7 +58,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 | `redis` 池/时长参数 | util 默认 | `readTimeout`/`writeTimeout`/`poolSize` 等，详见 util 文档 uredis 章节 |
 | `db` 池参数 | ugorm 默认 | `configs` 组织实例，详见 util 文档 ugorm 章节 |
 
-**环境变量**：无。全部配置走 yaml（含 `acl.adminIPs` 管理白名单与密钥项 `sgate.internalToken`），本服务不读任何环境变量。
+**环境变量**：无。全部配置走 yaml（含 `acl.adminIPs` 管理白名单），本服务不读任何环境变量。
 
 配置分层原则：**启动引导配置**（端口/连接串/池参数/白名单）进 yaml，**业务持久状态**（黑白名单/封禁角色/服务器列表）进 MySQL，**运行时可重建状态**（会话索引/列表缓存）进 Redis——数据类配置不放系统参数层，因为连接 Redis/MySQL 本身就需要配置（引导依赖不能自指）；密钥同理：连接串先于一切存在，单独放 env 只增加一层而解决不了引导问题，故随 yaml 部署（`chmod 600` 保护即可）。
 
@@ -77,7 +76,6 @@ mysql -h 127.0.0.1 -u root -proot < sql/create_tables.sql
 
 # 3. 改 config/loginserver.yaml：redis/db/etcd 连接信息 + acl.adminIPs 管理白名单
 #    （默认仅环回；跨机运维需追加运维机真实 IP，如 ["127.0.0.1","::1","10.1.2.3"]，仅精确 IP 不支持网段）
-#    + sgate.internalToken（须与 sgate 配置同值，否则封禁踢人静默失效）
 
 # 4. 启动（构建 + 前台运行）
 scripts/start-linux.sh
@@ -201,8 +199,8 @@ token 不匹配直接返回 `valid=false`。
 2. 按会话索引路由出持有目标连接的 sgate，逐台下发 Kick（每台 2s 超时，best-effort，
    失败仅告警计数、不回滚封禁）；纯 IP 走 `sess:ip` 精确索引（索引缺失兜底全量下发），
    账号走 `sess:acct`；
-3. sgate 经 etcd `SGATE:{zone}` 自注册，本服务经 `SgateClientPool` 按实例路由，
-   连接携带 `x-internal-token` 鉴权。
+3. sgate 经 etcd `SGATE:{zone}` 自注册，本服务经 `SgateClientPool` 按实例路由；
+   内网可达性由系统设置层网段限制收口。
 
 sgate 不反向调用本服务、不存封禁数据；会话索引由 `ValidateLoginToken` 写入，
 连接关闭不主动清理（conn hash 24h 自然过期；acct/ip zset 每次登录裁剪 24h
