@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strconv"
 
+	"github.com/streasure/loginserver/internal/config"
 	"github.com/streasure/loginserver/internal/dmodel"
 	"github.com/streasure/loginserver/internal/pkg/dto"
 	"github.com/streasure/loginserver/internal/service"
@@ -26,26 +27,26 @@ const (
 // registerAclRoutes 注册 ACL 名单管理与服务器列表路由（RegisterRoutes 逐域触发）。
 // 管理路由统一在注册处包裹 adminGuard（来源 IP 白名单准入，fail-closed），
 // 与登录限速 Guard 同范式；servers 读缓存无需准入。
-func (h *Handler) registerAclRoutes() {
+func registerAclRoutes() {
 	// ACL 管理（来源 IP 白名单准入）
-	ugin.RegisterController("/api/v1/acl/whitelist", &ugin.HttpMapping{Method: http.MethodPost, Controller: h.adminGuard(h.AddWhitelistIP)})
-	ugin.RegisterController("/api/v1/acl/whitelist", &ugin.HttpMapping{Method: http.MethodDelete, Controller: h.adminGuard(h.DelWhitelistIP)})
-	ugin.RegisterController("/api/v1/acl/whitelist", &ugin.HttpMapping{Method: http.MethodGet, Controller: h.adminGuard(h.ListWhitelistIPs)})
-	ugin.RegisterController("/api/v1/acl/blacklist", &ugin.HttpMapping{Method: http.MethodPost, Controller: h.adminGuard(h.AddBlacklistIP)})
-	ugin.RegisterController("/api/v1/acl/blacklist", &ugin.HttpMapping{Method: http.MethodDelete, Controller: h.adminGuard(h.DelBlacklistIP)})
-	ugin.RegisterController("/api/v1/acl/blacklist", &ugin.HttpMapping{Method: http.MethodGet, Controller: h.adminGuard(h.ListBlacklistIPs)})
-	ugin.RegisterController("/api/v1/acl/banned-role", &ugin.HttpMapping{Method: http.MethodPost, Controller: h.adminGuard(h.AddBannedRole)})
-	ugin.RegisterController("/api/v1/acl/banned-role", &ugin.HttpMapping{Method: http.MethodDelete, Controller: h.adminGuard(h.DelBannedRole)})
-	ugin.RegisterController("/api/v1/acl/banned-role", &ugin.HttpMapping{Method: http.MethodGet, Controller: h.adminGuard(h.ListBannedRoles)})
-	ugin.RegisterController("/api/v1/servers", &ugin.HttpMapping{Method: http.MethodGet, Controller: h.ListServers})
+	ugin.RegisterController("/api/v1/acl/whitelist", &ugin.HttpMapping{Method: http.MethodPost, Controller: adminGuard(addWhitelistIP)})
+	ugin.RegisterController("/api/v1/acl/whitelist", &ugin.HttpMapping{Method: http.MethodDelete, Controller: adminGuard(delWhitelistIP)})
+	ugin.RegisterController("/api/v1/acl/whitelist", &ugin.HttpMapping{Method: http.MethodGet, Controller: adminGuard(listWhitelistIPs)})
+	ugin.RegisterController("/api/v1/acl/blacklist", &ugin.HttpMapping{Method: http.MethodPost, Controller: adminGuard(addBlacklistIP)})
+	ugin.RegisterController("/api/v1/acl/blacklist", &ugin.HttpMapping{Method: http.MethodDelete, Controller: adminGuard(delBlacklistIP)})
+	ugin.RegisterController("/api/v1/acl/blacklist", &ugin.HttpMapping{Method: http.MethodGet, Controller: adminGuard(listBlacklistIPs)})
+	ugin.RegisterController("/api/v1/acl/banned-role", &ugin.HttpMapping{Method: http.MethodPost, Controller: adminGuard(addBannedRole)})
+	ugin.RegisterController("/api/v1/acl/banned-role", &ugin.HttpMapping{Method: http.MethodDelete, Controller: adminGuard(delBannedRole)})
+	ugin.RegisterController("/api/v1/acl/banned-role", &ugin.HttpMapping{Method: http.MethodGet, Controller: adminGuard(listBannedRoles)})
+	ugin.RegisterController("/api/v1/servers", &ugin.HttpMapping{Method: http.MethodGet, Controller: listServers})
 }
 
 // checkAdminIP 校验管理接口来源 IP 白名单（acl.adminIPs，仅精确 IP），
 // 未命中写 403 并返回 false。来源取 c.ClientIP()（受 acl.trustedProxies 约束，
 // 空 = 只信 TCP 对端），X-Forwarded-For 伪造绕不过；白名单为空一律拒绝（fail-closed）。
-func (h *Handler) checkAdminIP(c *gin.Context) bool {
+func checkAdminIP(c *gin.Context) bool {
 	ip, err := netip.ParseAddr(c.ClientIP())
-	if err != nil || !h.cfg.Acl.AdminIPAllowed(ip) {
+	if err != nil || !config.Get().Acl.AdminIPAllowed(ip) {
 		c.JSON(http.StatusForbidden, uhttp.Failure(dto.CodeUnauthorized, "source ip not allowed"))
 		return false
 	}
@@ -55,9 +56,9 @@ func (h *Handler) checkAdminIP(c *gin.Context) bool {
 // adminGuard 返回包裹 next 的管理接口守卫：来源 IP 白名单准入（fail-closed，
 // 未命中写 403 终止），在注册处包裹（与登录限速 Guard 同范式），先于业务
 // bind/执行执行；业务 handler 无需感知准入。
-func (h *Handler) adminGuard(next gin.HandlerFunc) gin.HandlerFunc {
+func adminGuard(next gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !h.checkAdminIP(c) {
+		if !checkAdminIP(c) {
 			return
 		}
 		next(c)
@@ -65,7 +66,7 @@ func (h *Handler) adminGuard(next gin.HandlerFunc) gin.HandlerFunc {
 }
 
 // aclOpFailed 统一写增删失败响应。失败日志不带操作名：tlog 对 error 及以上
-// 日志恒定附加调用栈（含 (*Handler).方法 帧），已足够定位具体路由；
+// 日志恒定附加调用栈（含 handler 函数帧），已足够定位具体路由；
 // 响应 message 同理固定（调用方知道自己请求的接口，code 为权威）。
 func aclOpFailed(c *gin.Context, err error) {
 	tlog.Error(c.Request.Context(), "acl failed err:%v", err)
@@ -103,43 +104,43 @@ func handleAdminList[T any](c *gin.Context, fn func(ctx context.Context, limit i
 	c.JSON(http.StatusOK, uhttp.Success(rows))
 }
 
-// AddWhitelistIP 新增白名单 IP（仅纯 IP）
-func (h *Handler) AddWhitelistIP(c *gin.Context) {
+// addWhitelistIP 新增白名单 IP（仅纯 IP）
+func addWhitelistIP(c *gin.Context) {
 	handleAdminMutate(c, func(ctx context.Context, req *dto.AclIPReq) error {
 		return service.GetAclService().AddWhiteIP(ctx, req.IP, req.Remark, req.Operator)
 	})
 }
 
-// DelWhitelistIP 删除白名单 IP
-func (h *Handler) DelWhitelistIP(c *gin.Context) {
+// delWhitelistIP 删除白名单 IP
+func delWhitelistIP(c *gin.Context) {
 	handleAdminMutate(c, func(ctx context.Context, req *dto.AclIPDelReq) error {
 		return service.GetAclService().RemoveWhiteIP(ctx, req.IP, req.Operator)
 	})
 }
 
-// AddBlacklistIP 新增黑名单 IP（仅纯 IP）：落库后 best-effort 踢在线连接
-func (h *Handler) AddBlacklistIP(c *gin.Context) {
+// addBlacklistIP 新增黑名单 IP（仅纯 IP）：落库后 best-effort 踢在线连接
+func addBlacklistIP(c *gin.Context) {
 	handleAdminMutate(c, func(ctx context.Context, req *dto.AclIPReq) error {
 		return service.GetAclService().AddBlackIP(ctx, req.IP, req.Remark, req.Operator)
 	})
 }
 
-// DelBlacklistIP 删除黑名单 IP
-func (h *Handler) DelBlacklistIP(c *gin.Context) {
+// delBlacklistIP 删除黑名单 IP
+func delBlacklistIP(c *gin.Context) {
 	handleAdminMutate(c, func(ctx context.Context, req *dto.AclIPDelReq) error {
 		return service.GetAclService().RemoveBlackIP(ctx, req.IP, req.Operator)
 	})
 }
 
-// AddBannedRole 封禁角色：落库后 best-effort 踢该账号在线连接
-func (h *Handler) AddBannedRole(c *gin.Context) {
+// addBannedRole 封禁角色：落库后 best-effort 踢该账号在线连接
+func addBannedRole(c *gin.Context) {
 	handleAdminMutate(c, func(ctx context.Context, req *dto.AclBannedRoleReq) error {
 		return service.GetAclService().AddBannedRole(ctx, req.RoleId, req.Reason, req.Operator)
 	})
 }
 
-// DelBannedRole 解除角色封禁
-func (h *Handler) DelBannedRole(c *gin.Context) {
+// delBannedRole 解除角色封禁
+func delBannedRole(c *gin.Context) {
 	handleAdminMutate(c, func(ctx context.Context, req *dto.AclBannedRoleDelReq) error {
 		return service.GetAclService().RemoveBannedRole(ctx, req.RoleId, req.Operator)
 	})
@@ -158,23 +159,23 @@ func listLimit(c *gin.Context, def, max int) int {
 	return v
 }
 
-// ListWhitelistIPs 白名单列表（直查 MySQL）
-func (h *Handler) ListWhitelistIPs(c *gin.Context) {
+// listWhitelistIPs 白名单列表（直查 MySQL）
+func listWhitelistIPs(c *gin.Context) {
 	handleAdminList(c, service.GetAclService().ListWhiteIPs)
 }
 
-// ListBlacklistIPs 黑名单列表
-func (h *Handler) ListBlacklistIPs(c *gin.Context) {
+// listBlacklistIPs 黑名单列表
+func listBlacklistIPs(c *gin.Context) {
 	handleAdminList(c, service.GetAclService().ListBlackIPs)
 }
 
-// ListBannedRoles 封禁角色列表
-func (h *Handler) ListBannedRoles(c *gin.Context) {
+// listBannedRoles 封禁角色列表
+func listBannedRoles(c *gin.Context) {
 	handleAdminList(c, service.GetAclService().ListBannedRoles)
 }
 
-// ListServers 服务器列表（读缓存，无需管理准入）
-func (h *Handler) ListServers(c *gin.Context) {
+// listServers 服务器列表（读缓存，无需管理准入）
+func listServers(c *gin.Context) {
 	list, err := service.GetAclService().ServerList(c.Request.Context())
 	if err != nil {
 		tlog.Error(c.Request.Context(), "list servers failed err:%v", err)

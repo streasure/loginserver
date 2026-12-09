@@ -30,7 +30,7 @@ type LoginService struct {
 }
 
 // defaultLogin 组合根装配的登录服务实例（NewLoginService 构造时自动登记）。
-// HTTP handler 经 GetLoginService 取用，不再向 Handler 逐字段绑定服务。
+// HTTP handler 经 GetLoginService 跨包取用，不经字段绑定。
 var defaultLogin atomic.Pointer[LoginService]
 
 // GetLoginService 返回组合根装配的登录服务（未装配返回 nil）。

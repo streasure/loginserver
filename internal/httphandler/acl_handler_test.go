@@ -34,38 +34,38 @@ func TestCheckAdminIPFailClosed(t *testing.T) {
 	}
 
 	// 空白名单：任何来源都拒绝
-	h := &Handler{cfg: &config.Config{}}
-	if h.checkAdminIP(newCtx("127.0.0.1:5678", "")) {
+	config.Set(&config.Config{})
+	if checkAdminIP(newCtx("127.0.0.1:5678", "")) {
 		t.Error("empty allowlist must reject loopback")
 	}
 
 	// 精确 IP 命中放行，未命中拒绝
-	h = &Handler{cfg: &config.Config{Acl: config.AclConfig{AdminIPs: []string{"127.0.0.1"}}}}
-	if !h.checkAdminIP(newCtx("127.0.0.1:5678", "")) {
+	config.Set(&config.Config{Acl: config.AclConfig{AdminIPs: []string{"127.0.0.1"}}})
+	if !checkAdminIP(newCtx("127.0.0.1:5678", "")) {
 		t.Error("allowlisted loopback must pass")
 	}
-	if h.checkAdminIP(newCtx("203.0.113.9:5678", "")) {
+	if checkAdminIP(newCtx("203.0.113.9:5678", "")) {
 		t.Error("non-allowlisted source must be rejected")
 	}
 
 	// 伪造 X-Forwarded-For 绕不过白名单（trustedProxies 空 = 只信 TCP 对端，
 	// ClientIP 取 203.0.113.9 而非 XFF 里的 127.0.0.1）
-	if h.checkAdminIP(newCtx("203.0.113.9:5678", "127.0.0.1")) {
+	if checkAdminIP(newCtx("203.0.113.9:5678", "127.0.0.1")) {
 		t.Error("spoofed X-Forwarded-For must not bypass allowlist")
 	}
 
 	// 仅精确 IP：同网段非精确来源不放行（CIDR 不再是合法条目）
-	h = &Handler{cfg: &config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.1"}}}}
-	if !h.checkAdminIP(newCtx("10.0.0.1:5678", "")) {
+	config.Set(&config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.1"}}})
+	if !checkAdminIP(newCtx("10.0.0.1:5678", "")) {
 		t.Error("exact allowlisted ip must pass")
 	}
-	if h.checkAdminIP(newCtx("10.0.0.2:5678", "")) {
+	if checkAdminIP(newCtx("10.0.0.2:5678", "")) {
 		t.Error("same-subnet but non-exact source must be rejected")
 	}
 
 	// 网段串本身也不再是合法白名单条目（解析失败 = 不命中任何来源）
-	h = &Handler{cfg: &config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.0/8"}}}}
-	if h.checkAdminIP(newCtx("10.20.30.40:5678", "")) {
+	config.Set(&config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.0/8"}}})
+	if checkAdminIP(newCtx("10.20.30.40:5678", "")) {
 		t.Error("cidr entry must not match any source")
 	}
 }
@@ -87,22 +87,22 @@ func TestAdminGuard(t *testing.T) {
 		return c, w
 	}
 
-	h := &Handler{cfg: &config.Config{}}
+	config.Set(&config.Config{})
 	nextCalled := false
 	next := func(c *gin.Context) { nextCalled = true }
 
 	// 空白名单：403，next 不执行
 	c, w := newCtx("127.0.0.1:5678")
-	h.adminGuard(next)(c)
+	adminGuard(next)(c)
 	if w.Code != http.StatusForbidden || nextCalled {
 		t.Errorf("empty allowlist: code=%d nextCalled=%v, want 403 without next", w.Code, nextCalled)
 	}
 
 	// 命中白名单：放行，next 执行
-	h = &Handler{cfg: &config.Config{Acl: config.AclConfig{AdminIPs: []string{"127.0.0.1"}}}}
+	config.Set(&config.Config{Acl: config.AclConfig{AdminIPs: []string{"127.0.0.1"}}})
 	nextCalled = false
 	c, _ = newCtx("127.0.0.1:5678")
-	h.adminGuard(next)(c)
+	adminGuard(next)(c)
 	if nextCalled != true {
 		t.Error("allowlisted source must execute next")
 	}
@@ -110,7 +110,7 @@ func TestAdminGuard(t *testing.T) {
 	// 未命中：403，next 不执行
 	nextCalled = false
 	c, w = newCtx("203.0.113.9:5678")
-	h.adminGuard(next)(c)
+	adminGuard(next)(c)
 	if w.Code != http.StatusForbidden || nextCalled {
 		t.Errorf("non-allowlisted: code=%d nextCalled=%v, want 403 without next", w.Code, nextCalled)
 	}

@@ -77,7 +77,7 @@ type AclService struct {
 }
 
 // defaultAcl 组合根装配的 ACL 服务实例（NewAclService 构造时自动登记）。
-// HTTP handler 经 GetAclService 取用，不再向 Handler 逐字段绑定服务。
+// HTTP handler 经 GetAclService 跨包取用，不经字段绑定。
 var defaultAcl atomic.Pointer[AclService]
 
 // GetAclService 返回组合根装配的 ACL 服务（未装配返回 nil）。

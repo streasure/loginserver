@@ -18,7 +18,6 @@ import (
 // 此处只守登录路由注册处包裹守卫后的 429+1008 契约。
 func TestLoginHandler_RateLimited(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	h := &Handler{}
 	limiter := ulimit.New(ulimit.Config{
 		Name:          "login",
 		Max:           1,
@@ -28,7 +27,7 @@ func TestLoginHandler_RateLimited(t *testing.T) {
 	})
 
 	engine := gin.New()
-	engine.POST("/api/v1/login", limiter.Guard(h.Login))
+	engine.POST("/api/v1/login", limiter.Guard(login))
 	post := func(body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/login", strings.NewReader(body))

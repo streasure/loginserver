@@ -21,6 +21,9 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- HTTP 层去除 `Handler` 结构体：handler 全部改为包级函数（导出面收敛到仅
+  `RegisterRoutes`），配置改经全局缓存取用——`config.LoadConfig` 加载即登记、
+  消费点 `config.Get()` 直读，`RegisterRoutes` 随之改为无参
 - 配置加载去除 `validate` 校验层与 `config_test.go`：业务校验全部下放消费点——
   连接类由组件启动期兜底（uredis/ugorm/ugin Init、`NewEtcdComponent` 的
   endpoints 检查），`adminIPs` 空维持 fail-closed 拒绝、`cacheTtl=0` 跳过缓存写；

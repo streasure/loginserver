@@ -18,10 +18,10 @@ import (
 // registerLoginRoutes 注册登录 / 版本 / token 校验路由（RegisterRoutes 逐域触发）。
 // 登录路由包裹单 IP 限速守卫（超限 429，见 util/ulimit），先于 bind/ACL 执行，
 // handler 无需感知限速。
-func (h *Handler) registerLoginRoutes(loginLimiter *ulimit.Limiter) {
-	ugin.RegisterController("/api/v1/login", &ugin.HttpMapping{Method: http.MethodPost, Controller: loginLimiter.Guard(h.Login)})
-	ugin.RegisterController("/api/v1/version", &ugin.HttpMapping{Method: http.MethodPost, Controller: GetVersion})
-	ugin.RegisterController("/api/v1/validate/token", &ugin.HttpMapping{Method: http.MethodPost, Controller: h.ValidateLoginToken})
+func registerLoginRoutes(loginLimiter *ulimit.Limiter) {
+	ugin.RegisterController("/api/v1/login", &ugin.HttpMapping{Method: http.MethodPost, Controller: loginLimiter.Guard(login)})
+	ugin.RegisterController("/api/v1/version", &ugin.HttpMapping{Method: http.MethodPost, Controller: getVersion})
+	ugin.RegisterController("/api/v1/validate/token", &ugin.HttpMapping{Method: http.MethodPost, Controller: validateLoginToken})
 }
 
 // bindJSON 绑定并校验 JSON 请求体；失败时记录日志、写入参数错误响应并返回 false
@@ -34,7 +34,7 @@ func bindJSON[T any](c *gin.Context, req *T) bool {
 	return true
 }
 
-func (h *Handler) Login(c *gin.Context) {
+func login(c *gin.Context) {
 	ctx := c.Request.Context()
 	clientIP := c.ClientIP()
 
@@ -92,13 +92,13 @@ func (h *Handler) Login(c *gin.Context) {
 	}))
 }
 
-func GetVersion(c *gin.Context) {
+func getVersion(c *gin.Context) {
 	c.JSON(http.StatusOK, uhttp.Success(dto.GetVersionAck{
 		LoginServerVersion: internal.Version,
 	}))
 }
 
-func (h *Handler) ValidateLoginToken(c *gin.Context) {
+func validateLoginToken(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	var req dto.ValidateLoginTokenReq

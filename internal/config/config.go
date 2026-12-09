@@ -2,6 +2,7 @@ package config
 
 import (
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/streasure/protocol/enums"
@@ -90,9 +91,17 @@ func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 	return false
 }
 
-// LoadConfig 加载配置文件，返回配置实例。
-// 实例由组合根（cmd/loginserver/main.go）持有并沿构造参数显式下发——
-// 包内无全局配置态（原 GetConfig/_defaultConfig 已移除）。
+// defaultConfig 组合根加载的全局配置：LoadConfig 加载即登记，消费点经
+// Get 跨包直读（httphandler 等），免逐层传参；未加载返回 nil。
+var defaultConfig atomic.Pointer[Config]
+
+// Get 返回已登记的全局配置；未加载返回 nil。
+func Get() *Config { return defaultConfig.Load() }
+
+// Set 登记全局配置（LoadConfig 加载后自动调用；测试可直接登记）。
+func Set(cfg *Config) { defaultConfig.Store(cfg) }
+
+// LoadConfig 加载配置文件，返回配置实例并登记为全局配置（Get 取用）。
 // 本层不做业务校验：连接类（redis/db/etcd/trustedProxies）由组件启动期
 // 校验兜底即失败，身份与业务参数缺项由消费点按各自语义兜住（adminIPs 空
 // = fail-closed 拒绝、cacheTtl=0 = 跳过缓存写）。
@@ -102,5 +111,6 @@ func LoadConfig(configFile ...string) (*Config, error) {
 		return nil, err
 	}
 	cfg.ServiceKey = udiscovery.JoinServiceID(cfg.Belong, enums.ServerType_SERVER_TYPE_LOGINSERVER, cfg.Zone)
+	Set(cfg)
 	return cfg, nil
 }

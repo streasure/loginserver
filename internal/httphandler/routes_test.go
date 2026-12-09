@@ -12,7 +12,8 @@ import (
 // registerXxxRoutes 触发后，路由表仍完整（防某域漏注册）且无重复键。
 // ugin.RegisterController 重复键 panic，本用例只可调用一次。
 func TestRegisterRoutesRegistersAllRoutes(t *testing.T) {
-	RegisterRoutes(&config.Config{})
+	config.Set(&config.Config{})
+	RegisterRoutes()
 
 	want := []string{
 		// login 域

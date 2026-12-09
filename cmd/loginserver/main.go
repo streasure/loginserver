@@ -54,14 +54,14 @@ func main() {
 	}
 
 	// 服务实例装配（依赖注入）+ HTTP 路由注册（须在 gin 组件启动前完成）：
-	// New* 构造即登记默认实例，httphandler 各域路由就近注册、逻辑经
-	// service.GetAclService()/GetLoginService() 取用，main 不接触 ugin；
-	// Redis 数据访问在此构建一次（键前缀取 ServiceKey），逻辑层经
-	// rmodel.GetRepo() 取用，不内嵌为各 service 字段
+	// LoadConfig 已登记全局配置，httphandler 经 config.Get() 取用、各域路由
+	// 就近注册，业务经 service.GetAclService()/GetLoginService() 取用，main
+	// 不接触 ugin；Redis 数据访问在此构建一次（键前缀取 ServiceKey），逻辑层
+	// 经 rmodel.GetRepo() 取用，不内嵌为各 service 字段
 	rmodel.NewRepo(conf.ServiceKey)
 	aclSvc := service.NewAclService(conf)
 	loginSvc := service.NewLoginService(conf, aclSvc)
-	httphandler.RegisterRoutes(conf)
+	httphandler.RegisterRoutes()
 
 	// 创建容器
 	container := component.NewContainer()
