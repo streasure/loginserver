@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/streasure/loginserver/internal"
+	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/loginserver/internal/pkg/dto"
 	"github.com/streasure/loginserver/internal/service"
 
@@ -45,7 +46,7 @@ func login(c *gin.Context) {
 
 	// 登录前 IP 黑白名单检测：白名单放行（跳过黑名单），命中黑名单直接拒绝
 	if err := service.GetAclService().CheckLoginIP(ctx, clientIP); err != nil {
-		if errors.Is(err, service.ErrIPBlacklisted) {
+		if errors.Is(err, errcode.ErrIPBlacklisted) {
 			tlog.Warn(ctx, "login blocked, ip:%s in blacklist openId:%s", clientIP, loginReq.OpenId)
 			c.JSON(http.StatusOK, uhttp.Failure(dto.CodeIpBlocked, "ip blocked"))
 			return
@@ -66,7 +67,7 @@ func login(c *gin.Context) {
 
 	// 封禁角色检测：命中则拒绝发 token
 	if err := service.GetAclService().CheckRole(ctx, accountId); err != nil {
-		if errors.Is(err, service.ErrRoleBanned) {
+		if errors.Is(err, errcode.ErrRoleBanned) {
 			tlog.Warn(ctx, "login blocked, account:%s banned", accountId)
 			c.JSON(http.StatusOK, uhttp.Failure(dto.CodeRoleBanned, "role banned"))
 			return

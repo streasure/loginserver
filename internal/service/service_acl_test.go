@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/streasure/loginserver/internal/dmodel"
+	"github.com/streasure/loginserver/internal/errcode"
 )
 
 // fakeAclStore 内存版名单数据源（模拟 MySQL）
@@ -79,14 +80,14 @@ func TestAclCheckSemantics(t *testing.T) {
 	if err := svc.CheckLoginIP(ctx, "1.1.1.1"); err != nil {
 		t.Errorf("whitelist should bypass blacklist, got %v", err)
 	}
-	if err := svc.CheckLoginIP(ctx, "2.2.2.2"); !errors.Is(err, ErrIPBlacklisted) {
-		t.Errorf("blacklist ip: got %v, want ErrIPBlacklisted", err)
+	if err := svc.CheckLoginIP(ctx, "2.2.2.2"); !errors.Is(err, errcode.ErrIPBlacklisted) {
+		t.Errorf("blacklist ip: got %v, want errcode.ErrIPBlacklisted", err)
 	}
 	if err := svc.CheckLoginIP(ctx, "3.3.3.3"); err != nil {
 		t.Errorf("normal ip should pass, got %v", err)
 	}
-	if err := svc.CheckRole(ctx, "bad-role"); !errors.Is(err, ErrRoleBanned) {
-		t.Errorf("banned role: got %v, want ErrRoleBanned", err)
+	if err := svc.CheckRole(ctx, "bad-role"); !errors.Is(err, errcode.ErrRoleBanned) {
+		t.Errorf("banned role: got %v, want errcode.ErrRoleBanned", err)
 	}
 	if err := svc.CheckRole(ctx, "good-role"); err != nil {
 		t.Errorf("normal role should pass, got %v", err)
@@ -101,7 +102,7 @@ func TestAclSnapshotReadZeroStorageDependency(t *testing.T) {
 	svc := newTestAclService()
 	loadTestData(svc, store)
 
-	if err := svc.CheckLoginIP(ctx, "9.9.9.9"); !errors.Is(err, ErrIPBlacklisted) {
+	if err := svc.CheckLoginIP(ctx, "9.9.9.9"); !errors.Is(err, errcode.ErrIPBlacklisted) {
 		t.Errorf("blacklist should work, got %v", err)
 	}
 	if err := svc.CheckLoginIP(ctx, "8.8.8.8"); err != nil {
@@ -153,21 +154,21 @@ func TestAclIPNormalization(t *testing.T) {
 	}
 }
 
-// CIDR 已移除：网段串在写路径/查询路径都不成立（ErrInvalidIP，不进快照、不命中）
+// CIDR 已移除：网段串在写路径/查询路径都不成立（errcode.ErrInvalidIP，不进快照、不命中）
 func TestAclRejectCIDREntry(t *testing.T) {
 	ctx := context.Background()
 	svc := newTestAclService()
 	loadTestData(svc, newFakeAclStore())
 
 	// 写路径：网段串一律拒绝
-	if err := svc.AddBlackIP(ctx, "10.0.0.0/8", "", "t"); !errors.Is(err, dmodel.ErrInvalidIP) {
-		t.Errorf("AddBlackIP cidr err = %v, want ErrInvalidIP", err)
+	if err := svc.AddBlackIP(ctx, "10.0.0.0/8", "", "t"); !errors.Is(err, errcode.ErrInvalidIP) {
+		t.Errorf("AddBlackIP cidr err = %v, want errcode.ErrInvalidIP", err)
 	}
-	if err := svc.AddWhiteIP(ctx, "10.0.0.0/8", "", "t"); !errors.Is(err, dmodel.ErrInvalidIP) {
-		t.Errorf("AddWhiteIP cidr err = %v, want ErrInvalidIP", err)
+	if err := svc.AddWhiteIP(ctx, "10.0.0.0/8", "", "t"); !errors.Is(err, errcode.ErrInvalidIP) {
+		t.Errorf("AddWhiteIP cidr err = %v, want errcode.ErrInvalidIP", err)
 	}
-	if err := svc.RemoveBlackIP(ctx, "10.0.0.0/8", "t"); !errors.Is(err, dmodel.ErrInvalidIP) {
-		t.Errorf("RemoveBlackIP cidr err = %v, want ErrInvalidIP", err)
+	if err := svc.RemoveBlackIP(ctx, "10.0.0.0/8", "t"); !errors.Is(err, errcode.ErrInvalidIP) {
+		t.Errorf("RemoveBlackIP cidr err = %v, want errcode.ErrInvalidIP", err)
 	}
 
 	// 查询路径：网段串与"网段内 IP"都不命中任何名单

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/util/ugorm/dao"
 )
 
@@ -40,11 +41,11 @@ type BlacklistIP struct {
 func (BlacklistIP) TableName() string { return "blacklist_ip" }
 
 // NormalizeIP 规范化纯 IP（转 netip 规范字符串，保证查询侧与写入侧同一唯一键，
-// 否则按"等价写法"删除会因等值不中而残留）。仅接受纯 IP，网段/CIDR 非法返回 ErrInvalidIP。
+// 否则按"等价写法"删除会因等值不中而残留）。仅接受纯 IP，网段/CIDR 非法返回 errcode.ErrInvalidIP。
 func NormalizeIP(ip string) (string, error) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
 	if err != nil {
-		return "", ErrInvalidIP
+		return "", errcode.ErrInvalidIP
 	}
 	return addr.String(), nil
 }

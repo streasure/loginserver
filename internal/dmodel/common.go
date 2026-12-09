@@ -4,9 +4,7 @@ package dmodel
 
 import (
 	"context"
-	"errors"
 
-	"github.com/streasure/util/netutil"
 	"github.com/streasure/util/ugorm"
 	"github.com/streasure/util/ugorm/dao"
 	"gorm.io/gorm"
@@ -14,12 +12,6 @@ import (
 
 // dbKey 业务库在 loginserver.yaml db.configs 下的键名
 const dbKey = "logindb"
-
-// ErrInvalidIP 入参 IP 不是合法 IPv4/IPv6（与 netutil 共享哨兵，errors.Is 互通）
-var ErrInvalidIP = netutil.ErrInvalidIP
-
-// ErrInvalidRoleID 入参角色 ID 为空
-var ErrInvalidRoleID = errors.New("invalid role id")
 
 func getDB(ctx context.Context) (*gorm.DB, error) {
 	return ugorm.GetDbContext(ctx, dbKey)

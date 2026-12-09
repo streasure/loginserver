@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/streasure/loginserver/internal/config"
+	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/loginserver/internal/rmodel"
 
 	"github.com/streasure/util/timewindow"
@@ -128,7 +129,7 @@ func (s *LoginService) ValidateLoginToken(ctx context.Context, accountId, loginT
 func (s *LoginService) ValidateLoginTokenWithIP(ctx context.Context, accountId, loginToken, clientIP string) (bool, error) {
 	if clientIP != "" {
 		if err := s.acl.CheckLoginIP(ctx, clientIP); err != nil {
-			if errors.Is(err, ErrIPBlacklisted) {
+			if errors.Is(err, errcode.ErrIPBlacklisted) {
 				tlog.Warn(ctx, "validate blocked, ip:%s blacklisted account:%s", clientIP, accountId)
 				return false, nil
 			}

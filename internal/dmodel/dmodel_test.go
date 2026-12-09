@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/streasure/loginserver/internal/errcode"
+
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -51,8 +53,8 @@ func TestNormalizeIP(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := NormalizeIP(c.in)
 			if c.wantErr {
-				if !errors.Is(err, ErrInvalidIP) {
-					t.Errorf("NormalizeIP(%q) err = %v, want ErrInvalidIP", c.in, err)
+				if !errors.Is(err, errcode.ErrInvalidIP) {
+					t.Errorf("NormalizeIP(%q) err = %v, want errcode.ErrInvalidIP", c.in, err)
 				}
 				return
 			}

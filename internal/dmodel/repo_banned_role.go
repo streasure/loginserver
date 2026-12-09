@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/util/ugorm/dao"
 )
 
@@ -25,7 +26,7 @@ func (BannedRole) TableName() string { return "banned_role" }
 // AddBannedRole 新增封禁角色（按 role_id 唯一键 upsert，重复封禁更新原因与操作者）
 func AddBannedRole(ctx context.Context, roleID, reason, operator string) error {
 	if roleID == "" {
-		return ErrInvalidRoleID
+		return errcode.ErrInvalidRoleID
 	}
 	db, err := getDB(ctx)
 	if err != nil {
@@ -39,7 +40,7 @@ func AddBannedRole(ctx context.Context, roleID, reason, operator string) error {
 // DelBannedRole 解除角色封禁，返回影响行数
 func DelBannedRole(ctx context.Context, roleID string) (int64, error) {
 	if roleID == "" {
-		return 0, ErrInvalidRoleID
+		return 0, errcode.ErrInvalidRoleID
 	}
 	db, err := getDB(ctx)
 	if err != nil {

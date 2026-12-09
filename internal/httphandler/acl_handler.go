@@ -8,7 +8,7 @@ import (
 	"strconv"
 
 	"github.com/streasure/loginserver/internal/config"
-	"github.com/streasure/loginserver/internal/dmodel"
+	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/loginserver/internal/pkg/dto"
 	"github.com/streasure/loginserver/internal/service"
 
@@ -70,7 +70,7 @@ func adminGuard(next gin.HandlerFunc) gin.HandlerFunc {
 // 响应 message 同理固定（调用方知道自己请求的接口，code 为权威）。
 func aclOpFailed(c *gin.Context, err error) {
 	tlog.Error(c.Request.Context(), "acl failed err:%v", err)
-	if errors.Is(err, dmodel.ErrInvalidIP) {
+	if errors.Is(err, errcode.ErrInvalidIP) {
 		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeParamError, "invalid ip"))
 		return
 	}

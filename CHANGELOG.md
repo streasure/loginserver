@@ -21,6 +21,11 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 哨兵错误集中到新包 `internal/errcode`：`ErrIPBlacklisted`/`ErrRoleBanned`
+  （原定义于 service）与 `ErrInvalidIP`/`ErrInvalidRoleID`（原定义于 dmodel）
+  统一收口到 `errorcode.go`，dmodel/service/httphandler 一律 `errcode.` 取用；
+  与 `dto/errorcode.go` 分工——那边是 wire 响应码（对外合约），这边是进程内
+  错误身份（errors.Is 判等）
 - HTTP 层去除 `Handler` 结构体：handler 全部改为包级函数（导出面收敛到仅
   `RegisterRoutes`），配置改经全局缓存取用——`config.LoadConfig` 加载即登记、
   消费点 `config.Get()` 直读，`RegisterRoutes` 随之改为无参

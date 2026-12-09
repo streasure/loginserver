@@ -12,17 +12,12 @@ import (
 
 	"github.com/streasure/loginserver/internal/config"
 	"github.com/streasure/loginserver/internal/dmodel"
+	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/loginserver/internal/rmodel"
 	"github.com/streasure/util/component"
 	"github.com/streasure/util/tlog"
 	"golang.org/x/sync/singleflight"
 )
-
-// ErrIPBlacklisted 登录 IP 命中黑名单
-var ErrIPBlacklisted = errors.New("ip blacklisted")
-
-// ErrRoleBanned 角色已被封禁
-var ErrRoleBanned = errors.New("role banned")
 
 // aclData 全量 ACL 内存快照（白名单/黑名单/封禁角色）。
 // IP 条目一律为规范化纯 IP 键，精确匹配（O(1) 查；不支持网段/CIDR）。
@@ -123,7 +118,7 @@ func (s *AclService) Start() error {
 	return nil
 }
 
-// CheckLoginIP 登录 IP 检测：白名单放行（跳过黑名单），命中黑名单返回 ErrIPBlacklisted
+// CheckLoginIP 登录 IP 检测：白名单放行（跳过黑名单），命中黑名单返回 errcode.ErrIPBlacklisted
 func (s *AclService) CheckLoginIP(ctx context.Context, clientIP string) error {
 	if clientIP == "" {
 		// 空 IP 无法比对黑名单（fail-open）：正常链路 sgate 恒带 IP（"unknown" 兜底），
@@ -143,12 +138,12 @@ func (s *AclService) CheckLoginIP(ctx context.Context, clientIP string) error {
 		return err
 	}
 	if black {
-		return ErrIPBlacklisted
+		return errcode.ErrIPBlacklisted
 	}
 	return nil
 }
 
-// CheckRole 封禁角色检测：命中返回 ErrRoleBanned
+// CheckRole 封禁角色检测：命中返回 errcode.ErrRoleBanned
 func (s *AclService) CheckRole(ctx context.Context, roleID string) error {
 	if roleID == "" {
 		return nil
@@ -158,7 +153,7 @@ func (s *AclService) CheckRole(ctx context.Context, roleID string) error {
 		return err
 	}
 	if banned {
-		return ErrRoleBanned
+		return errcode.ErrRoleBanned
 	}
 	return nil
 }
@@ -223,7 +218,7 @@ func (s *AclService) ListBannedRoles(ctx context.Context, limit int) ([]dmodel.B
 func (s *AclService) AddWhiteIP(ctx context.Context, ip, remark, operator string) error {
 	norm, ok := normalizeAclIP(ip)
 	if !ok {
-		return dmodel.ErrInvalidIP
+		return errcode.ErrInvalidIP
 	}
 	if err := dmodel.AddWhitelistIP(ctx, norm, remark, operator); err != nil {
 		return err
@@ -237,7 +232,7 @@ func (s *AclService) AddWhiteIP(ctx context.Context, ip, remark, operator string
 func (s *AclService) RemoveWhiteIP(ctx context.Context, ip, operator string) error {
 	norm, ok := normalizeAclIP(ip)
 	if !ok {
-		return dmodel.ErrInvalidIP
+		return errcode.ErrInvalidIP
 	}
 	if _, err := dmodel.DelWhitelistIP(ctx, norm); err != nil {
 		return err
@@ -251,7 +246,7 @@ func (s *AclService) RemoveWhiteIP(ctx context.Context, ip, operator string) err
 func (s *AclService) AddBlackIP(ctx context.Context, ip, remark, operator string) error {
 	norm, ok := normalizeAclIP(ip)
 	if !ok {
-		return dmodel.ErrInvalidIP
+		return errcode.ErrInvalidIP
 	}
 	if err := dmodel.AddBlacklistIP(ctx, norm, remark, operator); err != nil {
 		return err
@@ -267,7 +262,7 @@ func (s *AclService) AddBlackIP(ctx context.Context, ip, remark, operator string
 func (s *AclService) RemoveBlackIP(ctx context.Context, ip, operator string) error {
 	norm, ok := normalizeAclIP(ip)
 	if !ok {
-		return dmodel.ErrInvalidIP
+		return errcode.ErrInvalidIP
 	}
 	if _, err := dmodel.DelBlacklistIP(ctx, norm); err != nil {
 		return err
@@ -280,7 +275,7 @@ func (s *AclService) RemoveBlackIP(ctx context.Context, ip, operator string) err
 // AddBannedRole 封禁角色（HTTP Admin 调用）
 func (s *AclService) AddBannedRole(ctx context.Context, roleID, reason, operator string) error {
 	if roleID == "" {
-		return dmodel.ErrInvalidRoleID
+		return errcode.ErrInvalidRoleID
 	}
 	if err := dmodel.AddBannedRole(ctx, roleID, reason, operator); err != nil {
 		return err
@@ -295,7 +290,7 @@ func (s *AclService) AddBannedRole(ctx context.Context, roleID, reason, operator
 // RemoveBannedRole 解除角色封禁（HTTP Admin 调用）
 func (s *AclService) RemoveBannedRole(ctx context.Context, roleID, operator string) error {
 	if roleID == "" {
-		return dmodel.ErrInvalidRoleID
+		return errcode.ErrInvalidRoleID
 	}
 	if _, err := dmodel.DelBannedRole(ctx, roleID); err != nil {
 		return err
