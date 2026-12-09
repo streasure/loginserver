@@ -21,6 +21,11 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 配置加载去除 `validate` 校验层与 `config_test.go`：业务校验全部下放消费点——
+  连接类由组件启动期兜底（uredis/ugorm/ugin Init、`NewEtcdComponent` 的
+  endpoints 检查），`adminIPs` 空维持 fail-closed 拒绝、`cacheTtl=0` 跳过缓存写；
+  `validate:"required"` 结构体标签一并删除（uconfig 只做解析 + 默认值填充、
+  不跑 validator，标签本就零消费）
 - ACL 快照加载由组件 `Init` 移到 `Start`：容器两阶段（全部组件 Init 完成才
   进入 Start）保证此时 ugorm/uredis 已建连，快照天然等到 MySQL 就绪，消除
   「须在 gorm 之后 Init」的顺序依赖（main 装配注释同轮清理）；失败回滚语义

@@ -29,7 +29,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 
 ### 配置参数速查表
 
-**必填项**（缺项/非法值启动即失败，错误信息由 `internal/config/config.go` 校验给出）：
+**必填项**（连接类缺项/非法值由组件启动期校验兜底即失败；身份与业务参数本层不校验，须按表人工保证）：
 
 | 参数 | 约束 | 说明 |
 |------|------|------|
@@ -158,7 +158,7 @@ token 不匹配直接返回 `valid=false`。
 管理接口（ACL 增删查、会话列表，服务器列表除外）按**来源 IP 白名单**准入：对端地址须命中
 配置 `acl.adminIPs`（仅精确 IP），未命中返回 403 + `code=1006`（source ip not allowed）。
 判定取 `ClientIP()`（受 `acl.trustedProxies` 约束，空 = 只信 TCP 对端，`X-Forwarded-For`
-伪造绕不过）；白名单为空一律拒绝（fail-closed，启动校验必填）。增删直接写 MySQL 并同步应用本地快照。
+伪造绕不过）；白名单为空一律拒绝（fail-closed）。增删直接写 MySQL 并同步应用本地快照。
 
 反代/SLB 后部署时对端是反代地址，两种配法二选一：白名单直接写反代 IP；或配好 `trustedProxies`
 后写真实客户端 IP（运维机各台真实 IP，仅精确匹配）。gRPC 侧管理类 RPC（当前 proto 未暴露，拦截器为未来

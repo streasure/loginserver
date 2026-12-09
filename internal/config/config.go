@@ -1,8 +1,6 @@
 package config
 
 import (
-	"errors"
-	"fmt"
 	"net/netip"
 	"time"
 
@@ -17,20 +15,20 @@ import (
 )
 
 type Config struct {
-	Belong     string `validate:"required"`
-	ServerType string `validate:"required"`
-	Zone       string `validate:"required"`
-	ServerId   string `validate:"required"`
-	Ports      Ports  `validate:"required"`
-	// Redis redis 段完整配置（连接池/超时 + 实例连接信息），校验在 uredis.Config.Validate；
-	// 组件由 uredis.Init(conf.Redis) 一行创建并注册全局。
-	Redis  uredis.Config  `yaml:"redis" validate:"required"`
-	Etcd   uetcd.EtcdInfo `validate:"required"`
-	Limits LimitInfo      `validate:"required"`
-	Perf   uperf.Config   `validate:"required"`
-	Load   uload.Config   `yaml:"load"` // 自适应准入控制（整机 CPU/内存边界），经 LoadComponent 接入 + WithPreMiddleware 注入，全 0 边界时惰性不生效
-	Db     ugorm.Config   `yaml:"db"`   // 业务库（白/黑名单、封禁角色、服务器列表），yaml 形态对齐 ugorm.Config
-	Acl    AclConfig      `yaml:"acl"`  // 黑白名单/封禁检测的缓存与管理接口配置
+	Belong     string
+	ServerType string
+	Zone       string
+	ServerId   string
+	Ports      Ports
+	// Redis redis 段完整配置（连接池/超时 + 实例连接信息），校验在 uredis 组件
+	// Init 兜底；组件由 uredis.Init(conf.Redis) 一行创建并注册全局。
+	Redis  uredis.Config `yaml:"redis"`
+	Etcd   uetcd.EtcdInfo
+	Limits LimitInfo
+	Perf   uperf.Config
+	Load   uload.Config `yaml:"load"` // 自适应准入控制（整机 CPU/内存边界），经 LoadComponent 接入 + WithPreMiddleware 注入，全 0 边界时惰性不生效
+	Db     ugorm.Config `yaml:"db"`   // 业务库（白/黑名单、封禁角色、服务器列表），yaml 形态对齐 ugorm.Config
+	Acl    AclConfig    `yaml:"acl"`  // 黑白名单/封禁检测的缓存与管理接口配置
 
 	// ServiceKey 唯一服务键：{belong}/{serverType}:{zone}（udiscovery.JoinServiceID
 	// 约定，serverType 取 protocol enums）。gin 组件名、Redis 业务键前缀、etcd
@@ -48,9 +46,9 @@ func (c *Config) Uetcd() uetcd.Config {
 }
 
 type Ports struct {
-	HttpAddr        int `validate:"required"`
-	GrpcServiceAddr int `validate:"required"`
-	PprofPort       int `validate:"required"`
+	HttpAddr        int
+	GrpcServiceAddr int
+	PprofPort       int
 }
 
 type LimitInfo struct {
@@ -69,7 +67,7 @@ type AclConfig struct {
 	CacheTtl time.Duration `yaml:"cacheTtl" default:"5m"`
 	// AdminIPs 管理接口来源 IP 白名单（HTTP 管理接口与 gRPC 管理类 RPC 共用，
 	// 仅精确 IP，不支持网段）：仅对端地址命中白名单才放行，空 = 拒绝全部
-	// （fail-closed，启动校验必填）。来源经 c.ClientIP()（gin，受 trustedProxies
+	// （fail-closed）。来源经 c.ClientIP()（gin，受 trustedProxies
 	// 约束）取真实对端，XFF 伪造绕不过。
 	AdminIPs []string `yaml:"adminIPs"`
 	// TrustedProxies 信任的反代 IP（仅精确 IP，经 ugin.WithTrustedProxies 接入 gin）：
@@ -92,74 +90,17 @@ func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 	return false
 }
 
-// LoadConfig 加载并校验配置文件，返回配置实例。
+// LoadConfig 加载配置文件，返回配置实例。
 // 实例由组合根（cmd/loginserver/main.go）持有并沿构造参数显式下发——
 // 包内无全局配置态（原 GetConfig/_defaultConfig 已移除）。
+// 本层不做业务校验：连接类（redis/db/etcd/trustedProxies）由组件启动期
+// 校验兜底即失败，身份与业务参数缺项由消费点按各自语义兜住（adminIPs 空
+// = fail-closed 拒绝、cacheTtl=0 = 跳过缓存写）。
 func LoadConfig(configFile ...string) (*Config, error) {
 	cfg, err := uconfig.Load[Config](configFile...)
 	if err != nil {
 		return nil, err
 	}
-	if err := validate(cfg); err != nil {
-		return nil, fmt.Errorf("config validation: %w", err)
-	}
-
 	cfg.ServiceKey = udiscovery.JoinServiceID(cfg.Belong, enums.ServerType_SERVER_TYPE_LOGINSERVER, cfg.Zone)
 	return cfg, nil
-}
-
-func validate(cfg *Config) error {
-	if cfg.Belong == "" {
-		return errors.New("belong is required")
-	}
-	if cfg.ServerType == "" {
-		return errors.New("serverType is required")
-	}
-	if cfg.Zone == "" {
-		return errors.New("zone is required")
-	}
-	if cfg.Ports.HttpAddr <= 0 {
-		return errors.New("ports.httpAddr must be positive")
-	}
-	if cfg.Ports.GrpcServiceAddr < 0 {
-		return errors.New("ports.grpcServiceAddr must be non-negative")
-	}
-	if cfg.Ports.PprofPort <= 0 {
-		return errors.New("ports.pprofPort must be positive")
-	}
-	if cfg.Ports.HttpAddr == cfg.Ports.GrpcServiceAddr {
-		return errors.New("ports.httpAddr and ports.grpcServiceAddr must differ")
-	}
-	if cfg.Ports.HttpAddr == cfg.Ports.PprofPort {
-		return errors.New("ports.httpAddr and ports.pprofPort must differ")
-	}
-	if cfg.Ports.GrpcServiceAddr == cfg.Ports.PprofPort {
-		return errors.New("ports.grpcServiceAddr and ports.pprofPort must differ")
-	}
-	if err := cfg.Redis.Validate(); err != nil {
-		return err
-	}
-	if cfg.Limits.LoginTokenExpireSeconds <= 0 {
-		return errors.New("limits.loginTokenExpireSeconds must be positive")
-	}
-	if err := cfg.Db.Validate(); err != nil {
-		return err
-	}
-	if cfg.Acl.CacheTtl <= 0 {
-		return errors.New("acl.cacheTtl must be positive")
-	}
-	if len(cfg.Acl.AdminIPs) == 0 {
-		return errors.New("acl.adminIPs is required (at least one IP, e.g. 127.0.0.1)")
-	}
-	for _, ip := range cfg.Acl.AdminIPs {
-		if _, err := netip.ParseAddr(ip); err != nil {
-			return fmt.Errorf("acl.adminIPs %q is not a valid IP", ip)
-		}
-	}
-	for _, proxy := range cfg.Acl.TrustedProxies {
-		if _, err := netip.ParseAddr(proxy); err != nil {
-			return fmt.Errorf("acl.trustedProxies %q is not a valid IP", proxy)
-		}
-	}
-	return nil
 }
