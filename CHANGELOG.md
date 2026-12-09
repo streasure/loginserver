@@ -21,6 +21,14 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 服务键精简：`Config.ServiceKey`/`Config.LoginServerKey` 两字段合并为单一
+  `ServiceKey`，统一取 etcd 契约形态 `{belong}/SERVER_TYPE_LOGINSERVER:{zone}`
+  （`udiscovery.JoinServiceID` 约定，serverType 取 protocol enums）——gin 组件名、
+  Redis 业务键前缀、etcd 注册/发现 ID 三处同值，不再有「业务前缀」与「服务 ID」
+  两套字符串。etcd 形态被 sgate `udiscovery.Dial` 的枚举坐标锁定，只能统一到该侧
+  （yaml 自由串形态改回会断发现）。Redis 键前缀随之变更：
+  `{belong}/LoginServer:{zone}:*` → `{belong}/SERVER_TYPE_LOGINSERVER:{zone}:*`，
+  旧前缀键不再读写（无历史数据依赖，无需迁移）
 - 管理接口公共段收敛：`handleAdminMutate`/`handleAdminList` 降为 `(c, fn)` 两参
   （`checkAdminIP` 提升为注册处 `adminGuard` 守卫统一包裹，与登录限速 Guard 同
   范式，session 两处手工准入同改）；失败日志/响应不再携带 op/name 参数——

@@ -33,7 +33,7 @@ func NewLoginGrpcServer(cfg *config.Config, login *LoginService) *LoginGrpcServe
 	}
 
 	// 创建通用 gRPC 服务器：身份字段（belong/serverType/zone/serverId）与 etcd
-	// 服务注册（LoginServerKey/ServerId，由 etcd 组件读取 config 构建）同源；
+	// 服务注册（ServiceKey/ServerId，由 etcd 组件读取 config 构建）同源；
 	// 只写端口时监听所有网卡，
 	// 对外通告地址（etcd 注册用）通过 server.AdvertiseAddr() 自动拼接本机 IP。
 	// 在构造函数创建（而非 Init），etcd 组件创建时即可读取服务身份。

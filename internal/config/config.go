@@ -33,11 +33,11 @@ type Config struct {
 	Acl    AclConfig      `yaml:"acl"`  // 黑白名单/封禁检测的缓存与管理接口配置
 	Sgate  SgateConfig    `yaml:"sgate"`
 
-	// ServiceKey 业务键前缀（gin 组件名 + redis key 前缀）：{belong}/{serverType}:{zone}，
-	// serverType 取 yaml 自由串，非 etcd 服务 ID
+	// ServiceKey 唯一服务键：{belong}/{serverType}:{zone}（udiscovery.JoinServiceID
+	// 约定，serverType 取 protocol enums）。gin 组件名、Redis 业务键前缀、etcd
+	// 注册/发现 ID 三处同值——全系统只此一个键，由 LoadConfig 派生、不进 yaml。
+	// 形态被 etcd 坐标约定锁定（拨号方按 enums 拼键），不可改回 yaml 自由串
 	ServiceKey string
-	// LoginServerKey 自身 etcd 服务 ID（udiscovery.JoinServiceID 约定，供 etcd 注册/自发现）
-	LoginServerKey string
 }
 
 // Uetcd 返回 etcd 连接配置（注册与发现组件共用；LeaseTTL 属注册配置，不在此转换）。
@@ -111,8 +111,7 @@ func LoadConfig(configFile ...string) (*Config, error) {
 		return nil, fmt.Errorf("config validation: %w", err)
 	}
 
-	cfg.ServiceKey = cfg.Belong + "/" + cfg.ServerType + ":" + cfg.Zone
-	cfg.LoginServerKey = udiscovery.JoinServiceID(cfg.Belong, enums.ServerType_SERVER_TYPE_LOGINSERVER, cfg.Zone)
+	cfg.ServiceKey = udiscovery.JoinServiceID(cfg.Belong, enums.ServerType_SERVER_TYPE_LOGINSERVER, cfg.Zone)
 	return cfg, nil
 }
 

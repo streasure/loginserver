@@ -192,18 +192,15 @@ func TestLoadEtcdPerfDefaults(t *testing.T) {
 	}
 }
 
-// 派生服务键：ServiceKey 为业务键前缀（gin 组件名 + redis 前缀，serverType 取 yaml 自由串），
-// LoginServerKey 遵循 udiscovery.JoinServiceID 约定 "{belong}/{serverType}:{zone}"；Uetcd() 派生连接配置
+// 派生服务键：唯一服务键 ServiceKey 遵循 udiscovery.JoinServiceID 约定
+// "{belong}/{enum}:{zone}"，gin 组件名 / redis 前缀 / etcd 注册 ID 三处同值；Uetcd() 派生连接配置
 func TestLoadServiceKeys(t *testing.T) {
 	cfg, err := LoadConfig(writeTempConfig(t, baseYaml))
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if cfg.ServiceKey != "default/LoginServer:default" {
-		t.Errorf("ServiceKey = %q, want default/LoginServer:default", cfg.ServiceKey)
-	}
-	if cfg.LoginServerKey != "default/SERVER_TYPE_LOGINSERVER:default" {
-		t.Errorf("LoginServerKey = %q, want default/SERVER_TYPE_LOGINSERVER:default", cfg.LoginServerKey)
+	if cfg.ServiceKey != "default/SERVER_TYPE_LOGINSERVER:default" {
+		t.Errorf("ServiceKey = %q, want default/SERVER_TYPE_LOGINSERVER:default", cfg.ServiceKey)
 	}
 	u := cfg.Uetcd()
 	if len(u.Endpoints) != 1 || u.Endpoints[0] != "http://127.0.0.1:2379" || u.ServicePrefix != "/services" {
