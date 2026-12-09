@@ -64,15 +64,16 @@ func (d *aclData) clone() *aclData {
 //     当前无 gen 版本号轮询/写后广播，跨节点新鲜度以对端重启为界——如需收敛加速，
 //     正解是事件驱动触发已有 reload()（保持读路径本地），而非把读改成回源
 //
-// 服务器列表（servers）单独一层：Redis per-key 缓存（redisTTL）优先，
-// miss 经 sf singleflight 合并回源 MySQL。
+// 服务器列表（servers）单独一层：Redis per-key 缓存（TTL 见 cfg.Acl.CacheTtl，
+// 经 GetServersCacheTTL 取用）优先，miss 经 sf singleflight 合并回源 MySQL。
+//
+// 存储依赖不内嵌为字段：Redis 访问经 rmodel.GetRepo()（组合根构建登记）、
+// 缓存 TTL 经 GetServersCacheTTL()（NewAclService 装配时登记）取用。
 type AclService struct {
 	component.BaseComponent
-	snap     atomic.Pointer[aclData] // 全量快照（写路径原子替换）
-	mu       sync.Mutex              // 串行化快照写路径（apply）
-	sf       singleflight.Group      // servers 回源合并
-	redisTTL time.Duration           // Redis 条目缓存 TTL（servers 列表用）
-	repo     *rmodel.Repo            // Redis 数据访问（键前缀由配置注入）
+	snap atomic.Pointer[aclData] // 全量快照（写路径原子替换）
+	mu   sync.Mutex              // 串行化快照写路径（apply）
+	sf   singleflight.Group      // servers 回源合并
 }
 
 // defaultAcl 组合根装配的 ACL 服务实例（NewAclService 构造时自动登记）。
@@ -82,14 +83,22 @@ var defaultAcl atomic.Pointer[AclService]
 // GetAclService 返回组合根装配的 ACL 服务（未装配返回 nil）。
 func GetAclService() *AclService { return defaultAcl.Load() }
 
-// NewAclService 构造 ACL 服务：配置由组合根显式下发（服务器列表缓存 TTL +
-// Redis 键前缀）。快照加载在组件 Init（依赖 MySQL 就绪），失败即失败启动。
+// serversCacheTTL 服务器列表 Redis 缓存 TTL（cfg.Acl.CacheTtl）。组合根经
+// NewAclService 装配时登记，ServerList 经 GetServersCacheTTL 取用——与 repo
+// 同为取用组合根装配的依赖，不内嵌为 AclService 字段。
+var serversCacheTTL atomic.Int64
+
+// GetServersCacheTTL 返回登记的服务器列表缓存 TTL（未装配返回 0，ServerList 视为不写缓存）。
+func GetServersCacheTTL() time.Duration {
+	return time.Duration(serversCacheTTL.Load())
+}
+
+// NewAclService 构造 ACL 服务：登记服务器列表缓存 TTL（配置由组合根显式下发）。
+// 快照加载在组件 Init（依赖 MySQL 就绪），失败即失败启动。
 // 构造即登记为默认实例（GetAclService 取用）。
 func NewAclService(cfg *config.Config) *AclService {
-	s := &AclService{
-		redisTTL: cfg.Acl.CacheTtl,
-		repo:     rmodel.NewRepo(cfg.ServiceKey),
-	}
+	serversCacheTTL.Store(int64(cfg.Acl.CacheTtl))
+	s := &AclService{}
 	defaultAcl.Store(s)
 	return s
 }
@@ -245,7 +254,7 @@ func (s *AclService) AddBlackIP(ctx context.Context, ip, remark, operator string
 	tlog.Info(ctx, "acl add blacklist ip:%s operator:%s", norm, operator)
 	s.applyBlackIP(norm, true)
 	// 先落权威库、再 best-effort 踢在线连接（2s 超时/台，失败不回滚）。
-	kickIPAfterBan(ctx, s.repo, norm)
+	kickIPAfterBan(ctx, rmodel.GetRepo(), norm)
 	return nil
 }
 
@@ -274,7 +283,7 @@ func (s *AclService) AddBannedRole(ctx context.Context, roleID, reason, operator
 	tlog.Info(ctx, "acl add banned role:%s operator:%s", roleID, operator)
 	s.applyRole(roleID, true)
 	// 先落权威库、再 best-effort 踢在线连接（2s 超时/台，失败不回滚）
-	kickAccountAfterBan(ctx, s.repo, roleID)
+	kickAccountAfterBan(ctx, rmodel.GetRepo(), roleID)
 	return nil
 }
 
@@ -293,20 +302,24 @@ func (s *AclService) RemoveBannedRole(ctx context.Context, roleID, operator stri
 
 // ServerList 服务器列表（Redis 缓存优先，miss 单飞回源 MySQL）
 func (s *AclService) ServerList(ctx context.Context) ([]dmodel.ServerInfo, error) {
-	if list, ok := s.repo.GetServersCache(ctx); ok {
+	repo := rmodel.GetRepo()
+	if list, ok := repo.GetServersCache(ctx); ok {
 		return list, nil
 	}
 	v, err, _ := s.sf.Do("servers", func() (any, error) {
 		loaderCtx := context.WithoutCancel(ctx)
-		if list, ok := s.repo.GetServersCache(loaderCtx); ok {
+		if list, ok := repo.GetServersCache(loaderCtx); ok {
 			return list, nil
 		}
 		list, err := dmodel.ListServers(loaderCtx)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.repo.SetServersCache(loaderCtx, list, s.redisTTL); err != nil {
-			tlog.Warn(loaderCtx, "acl: set server list cache failed err:%v", err)
+		// TTL 未装配（0）时跳过写缓存：redis EX 0 为永不过期，不能落键
+		if ttl := GetServersCacheTTL(); ttl > 0 {
+			if err := repo.SetServersCache(loaderCtx, list, ttl); err != nil {
+				tlog.Warn(loaderCtx, "acl: set server list cache failed err:%v", err)
+			}
 		}
 		return list, nil
 	})

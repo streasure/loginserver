@@ -12,15 +12,15 @@ import (
 )
 
 // LoginServer 实现 loginproto.LoginServiceServer 接口，处理所有登录相关 gRPC 请求。
-// 依赖（登录服务 + Redis 会话索引）由组合根经 NewLoginServer 显式下发。
+// 登录服务由组合根经 NewLoginServer 显式下发；Redis 会话索引经 rmodel.GetRepo()
+// 取用（组合根构建登记），不内嵌为字段。
 type LoginServer struct {
 	loginproto.UnimplementedLoginServiceServer
 	login *LoginService
-	repo  *rmodel.Repo
 }
 
-func NewLoginServer(login *LoginService, repo *rmodel.Repo) *LoginServer {
-	return &LoginServer{login: login, repo: repo}
+func NewLoginServer(login *LoginService) *LoginServer {
+	return &LoginServer{login: login}
 }
 
 func (h *LoginServer) ValidateLoginToken(
@@ -37,13 +37,13 @@ func (h *LoginServer) ValidateLoginToken(
 	// best-effort，写失败不影响校验结果。BatchValidate 只带 client_ip（IP 黑名单
 	// 检测用）、无 sgate/conn 上下文，天然跳过会话写入
 	if valid && req.GetSgateId() != "" && req.GetConnId() != "" {
-		if err := h.repo.WriteSession(ctx, req.GetSgateId(), req.GetConnId(), req.GetAccountId(), req.GetClientIp()); err != nil {
+		if err := rmodel.GetRepo().WriteSession(ctx, req.GetSgateId(), req.GetConnId(), req.GetAccountId(), req.GetClientIp()); err != nil {
 			tlog.Warn(ctx, "write session cache failed accountId:%s sgate:%s conn:%s err:%v",
 				req.GetAccountId(), req.GetSgateId(), req.GetConnId(), err)
 		}
 		// 记录最近登录服务器（登录 UI 推荐用，30天 TTL）
 		if req.GetServerId() != "" {
-			if err := h.repo.SetLastLoginServer(ctx, req.GetAccountId(), req.GetServerId()); err != nil {
+			if err := rmodel.GetRepo().SetLastLoginServer(ctx, req.GetAccountId(), req.GetServerId()); err != nil {
 				tlog.Warn(ctx, "set last login server failed accountId:%s serverId:%s err:%v",
 					req.GetAccountId(), req.GetServerId(), err)
 			}

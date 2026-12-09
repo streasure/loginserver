@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/streasure/loginserver/internal/config"
-	"github.com/streasure/loginserver/internal/rmodel"
 
 	"github.com/streasure/util/component"
 	"github.com/streasure/util/netutil"
@@ -53,7 +52,7 @@ func NewLoginGrpcServer(cfg *config.Config, login *LoginService) *LoginGrpcServe
 	)
 
 	// 注册业务 handler
-	loginproto.RegisterLoginServiceServer(s.server, NewLoginServer(login, rmodel.NewRepo(cfg.ServiceKey)))
+	loginproto.RegisterLoginServiceServer(s.server, NewLoginServer(login))
 	s.server.SetServingStatus("loginserver.LoginService", true)
 
 	return s

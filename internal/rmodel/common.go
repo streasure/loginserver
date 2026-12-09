@@ -1,7 +1,7 @@
 // Package rmodel Redis 数据访问层，封装所有 Redis key 构建和命令执行。
-// 业务层持有 *Repo 实例（键前缀由构造显式注入）调用方法完成 Redis 操作，
+// 业务层经 GetRepo 取用实例（键前缀由构造显式注入）调用方法完成 Redis 操作，
 // 不直接接触 Redis 客户端；包内无配置全局态。NewRepo 构造即登记默认实例，
-// 跨包（HTTP handler）经 GetRepo 取用。
+// 跨包（service / HTTP handler）经 GetRepo 取用。
 package rmodel
 
 import (
@@ -16,14 +16,16 @@ import (
 const redisName = "rdb"
 
 // defaultRepo 组合根装配的 Repo 实例（NewRepo 构造时自动登记）。
-// 同 serviceKey 构造的实例等价，后构造覆盖；HTTP handler 经 GetRepo 取用。
+// 同 serviceKey 构造的实例等价，后构造覆盖；逻辑层（service）与 HTTP handler
+// 经 GetRepo 取用。
 var defaultRepo atomic.Pointer[Repo]
 
 // GetRepo 返回组合根装配的 Repo（未装配返回 nil）。
 func GetRepo() *Repo { return defaultRepo.Load() }
 
 // Repo Redis 数据访问层实例：全部业务键以构造注入的 serviceKey（配置
-// ServiceKey）为前缀。组合根经 NewRepo 下发，测试注入任意前缀隔离。
+// ServiceKey）为前缀。组合根经 NewRepo 构建一次，跨包（service /
+// httphandler）经 GetRepo 取用；测试注入任意前缀隔离。
 type Repo struct {
 	prefix string
 }

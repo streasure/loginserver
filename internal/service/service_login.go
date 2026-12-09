@@ -24,7 +24,6 @@ import (
 type LoginService struct {
 	cfg   *config.Config // Limits：token 有效期 / 校验缓存窗口
 	acl   *AclService    // 封禁检测（IP 黑白名单 / 封禁角色）
-	repo  *rmodel.Repo   // Redis 数据访问（键前缀由配置注入）
 	sf    singleflight.Group
 	once  sync.Once
 	cache *timewindow.Cache[string, string] // loginToken 进程内缓存（两代时间窗口），nil = 禁用
@@ -41,9 +40,8 @@ func GetLoginService() *LoginService { return defaultLogin.Load() }
 // 构造即登记为默认实例（GetLoginService 取用）。
 func NewLoginService(cfg *config.Config, acl *AclService) *LoginService {
 	s := &LoginService{
-		cfg:  cfg,
-		acl:  acl,
-		repo: rmodel.NewRepo(cfg.ServiceKey),
+		cfg: cfg,
+		acl: acl,
 	}
 	defaultLogin.Store(s)
 	return s
@@ -92,7 +90,7 @@ func (s *LoginService) GenerateLoginToken(ctx context.Context, accountId string)
 	loginToken := uuid.NewUUID()
 
 	expireSec := s.cfg.Limits.LoginTokenExpireSeconds
-	if err := s.repo.SetLoginToken(ctx, accountId, loginToken, expireSec); err != nil {
+	if err := rmodel.GetRepo().SetLoginToken(ctx, accountId, loginToken, expireSec); err != nil {
 		return "", err
 	}
 
@@ -154,7 +152,7 @@ func (s *LoginService) tokenValid(ctx context.Context, accountId, loginToken str
 		if stored, ok := s.cachedToken(accountId); ok {
 			return stored, nil
 		}
-		storedToken, err := s.repo.GetLoginToken(loaderCtx, accountId)
+		storedToken, err := rmodel.GetRepo().GetLoginToken(loaderCtx, accountId)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +191,7 @@ func (s *LoginService) PrefetchLoginTokens(ctx context.Context, accountIds []str
 	if len(missing) == 0 {
 		return
 	}
-	tokens, err := s.repo.GetLoginTokens(context.WithoutCancel(ctx), missing)
+	tokens, err := rmodel.GetRepo().GetLoginTokens(context.WithoutCancel(ctx), missing)
 	if err != nil {
 		tlog.Warn(ctx, "prefetch login tokens failed count:%d err:%v", len(missing), err)
 		return
@@ -208,7 +206,7 @@ func (s *LoginService) PrefetchLoginTokens(ctx context.Context, accountIds []str
 }
 
 func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int32) (string, error) {
-	accountId, err := s.repo.GetAccount(ctx, openId, ptId)
+	accountId, err := rmodel.GetRepo().GetAccount(ctx, openId, ptId)
 	if err != nil {
 		return "", err
 	}
@@ -219,7 +217,7 @@ func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int3
 	// SETNX 防并发首登双绑：两个并发 miss 各生成 UUID 后无条件 SET 会互相覆盖，
 	// 导致先返回的客户端拿到的 accountId 与最终绑定不一致
 	newID := uuid.NewUUID()
-	created, err := s.repo.SetAccountNX(ctx, openId, ptId, newID)
+	created, err := rmodel.GetRepo().SetAccountNX(ctx, openId, ptId, newID)
 	if err != nil {
 		return "", err
 	}
@@ -228,7 +226,7 @@ func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int3
 		return newID, nil
 	}
 	// 竞争失败：读取赢家的绑定，保证同一 openId 始终收敛到同一个 accountId
-	accountId, err = s.repo.GetAccount(ctx, openId, ptId)
+	accountId, err = rmodel.GetRepo().GetAccount(ctx, openId, ptId)
 	if err != nil {
 		return "", err
 	}

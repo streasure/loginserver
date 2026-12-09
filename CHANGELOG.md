@@ -21,6 +21,12 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 服务层去除内嵌存储依赖：`AclService` 删 `repo`/`redisTTL`、`LoginService`/
+  `LoginServer` 删 `repo`——原三处各自 `rmodel.NewRepo(cfg.ServiceKey)` 重复
+  构建并持有实例，改为组合根 `main` 构建一次、逻辑层经 `rmodel.GetRepo()` 取用
+  （与 `httphandler` 既有取用方式同构）；servers 缓存 TTL 经
+  `service.GetServersCacheTTL()` 取用（`NewAclService` 装配时登记，未装配=0
+  时跳过写缓存，防 redis EX 0 落永不过期键）。`NewLoginServer` 收敛为单参
 - 服务键精简：`Config.ServiceKey`/`Config.LoginServerKey` 两字段合并为单一
   `ServiceKey`，统一取 etcd 契约形态 `{belong}/SERVER_TYPE_LOGINSERVER:{zone}`
   （`udiscovery.JoinServiceID` 约定，serverType 取 protocol enums）——gin 组件名、
