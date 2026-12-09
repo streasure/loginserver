@@ -1,7 +1,6 @@
 package httphandler
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/streasure/loginserver/internal"
@@ -29,7 +28,7 @@ func registerLoginRoutes(loginLimiter *ulimit.Limiter) {
 func bindJSON[T any](c *gin.Context, req *T) bool {
 	if err := c.ShouldBindJSON(req); err != nil {
 		tlog.Warn(c.Request.Context(), "bind request json failed path:%s err:%v", c.FullPath(), err)
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeParamError, "param error"))
+		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeParamError, "param error"))
 		return false
 	}
 	return true
@@ -46,13 +45,13 @@ func login(c *gin.Context) {
 
 	// 登录前 IP 黑白名单检测：白名单放行（跳过黑名单），命中黑名单直接拒绝
 	if err := service.GetAclService().CheckLoginIP(ctx, clientIP); err != nil {
-		if errors.Is(err, errcode.ErrIPBlacklisted) {
+		code, msg, matched := errcode.CodeMsg(err, errcode.CodeAclFailed, "acl check failed")
+		if matched {
 			tlog.Warn(ctx, "login blocked, ip:%s in blacklist openId:%s", clientIP, loginReq.OpenId)
-			c.JSON(http.StatusOK, uhttp.Failure(dto.CodeIpBlocked, "ip blocked"))
-			return
+		} else {
+			tlog.Error(ctx, "acl check ip:%s openId:%s failed err:%v", clientIP, loginReq.OpenId, err)
 		}
-		tlog.Error(ctx, "acl check ip:%s openId:%s failed err:%v", clientIP, loginReq.OpenId, err)
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "acl check failed"))
+		c.JSON(http.StatusOK, uhttp.Failure(code, msg))
 		return
 	}
 
@@ -61,26 +60,26 @@ func login(c *gin.Context) {
 	accountId, err := loginService.BindAccount(ctx, loginReq.OpenId, loginReq.PtId)
 	if err != nil || len(accountId) == 0 {
 		tlog.Error(ctx, "bind account failed openId:%s ptId:%d err:%v", loginReq.OpenId, loginReq.PtId, err)
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeBindAccountFailed, "bind account failed"))
+		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeBindAccountFailed, "bind account failed"))
 		return
 	}
 
 	// 封禁角色检测：命中则拒绝发 token
 	if err := service.GetAclService().CheckRole(ctx, accountId); err != nil {
-		if errors.Is(err, errcode.ErrRoleBanned) {
+		code, msg, matched := errcode.CodeMsg(err, errcode.CodeAclFailed, "acl check failed")
+		if matched {
 			tlog.Warn(ctx, "login blocked, account:%s banned", accountId)
-			c.JSON(http.StatusOK, uhttp.Failure(dto.CodeRoleBanned, "role banned"))
-			return
+		} else {
+			tlog.Error(ctx, "acl check account:%s failed err:%v", accountId, err)
 		}
-		tlog.Error(ctx, "acl check account:%s failed err:%v", accountId, err)
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "acl check failed"))
+		c.JSON(http.StatusOK, uhttp.Failure(code, msg))
 		return
 	}
 
 	loginToken, err := loginService.GenerateLoginToken(ctx, accountId)
 	if err != nil {
 		tlog.Error(ctx, "generate account:%s login token err:%v", accountId, err)
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeTokenGenFailed, "generate login token failed"))
+		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeTokenGenFailed, "generate login token failed"))
 		return
 	}
 
@@ -113,7 +112,7 @@ func validateLoginToken(c *gin.Context) {
 	if err != nil {
 		// 不打印客户端提交的 token（bearer 凭证，失败路径更需防泄露）
 		tlog.Error(ctx, "validate account:%s login token error:%v", req.AccountId, err)
-		c.JSON(http.StatusInternalServerError, uhttp.Failure(dto.CodeTokenGenFailed, "validate login token failed"))
+		c.JSON(http.StatusInternalServerError, uhttp.Failure(errcode.CodeTokenGenFailed, "validate login token failed"))
 		return
 	}
 

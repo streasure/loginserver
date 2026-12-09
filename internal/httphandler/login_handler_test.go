@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/streasure/loginserver/internal/pkg/dto"
+	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/util/ulimit"
 )
 
@@ -22,7 +22,7 @@ func TestLoginHandler_RateLimited(t *testing.T) {
 		Name:          "login",
 		Max:           1,
 		Window:        loginRateWindow,
-		RejectCode:    dto.CodeLoginRateLimited,
+		RejectCode:    errcode.CodeLoginRateLimited,
 		RejectMessage: "login rate limited",
 	})
 

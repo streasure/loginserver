@@ -2,7 +2,6 @@ package httphandler
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -47,7 +46,7 @@ func registerAclRoutes() {
 func checkAdminIP(c *gin.Context) bool {
 	ip, err := netip.ParseAddr(c.ClientIP())
 	if err != nil || !config.Get().Acl.AdminIPAllowed(ip) {
-		c.JSON(http.StatusForbidden, uhttp.Failure(dto.CodeUnauthorized, "source ip not allowed"))
+		c.JSON(http.StatusForbidden, uhttp.Failure(errcode.CodeUnauthorized, "source ip not allowed"))
 		return false
 	}
 	return true
@@ -65,16 +64,14 @@ func adminGuard(next gin.HandlerFunc) gin.HandlerFunc {
 	}
 }
 
-// aclOpFailed 统一写增删失败响应。失败日志不带操作名：tlog 对 error 及以上
-// 日志恒定附加调用栈（含 handler 函数帧），已足够定位具体路由；
+// aclOpFailed 统一写增删失败响应：响应码经 errcode.CodeMsg 集中映射
+// （ErrInvalidIP → 参数错误，其余 → 操作失败）。失败日志不带操作名：tlog 对
+// error 及以上日志恒定附加调用栈（含 handler 函数帧），已足够定位具体路由；
 // 响应 message 同理固定（调用方知道自己请求的接口，code 为权威）。
 func aclOpFailed(c *gin.Context, err error) {
 	tlog.Error(c.Request.Context(), "acl failed err:%v", err)
-	if errors.Is(err, errcode.ErrInvalidIP) {
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeParamError, "invalid ip"))
-		return
-	}
-	c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "operation failed"))
+	code, msg, _ := errcode.CodeMsg(err, errcode.CodeAclFailed, "operation failed")
+	c.JSON(http.StatusOK, uhttp.Failure(code, msg))
 }
 
 // handleAdminMutate 管理接口写操作公共段：绑定请求体 → 执行 → 统一响应。
@@ -98,7 +95,7 @@ func handleAdminList[T any](c *gin.Context, fn func(ctx context.Context, limit i
 	rows, err := fn(c.Request.Context(), listLimit(c, aclListDefaultLimit, aclListMaxLimit))
 	if err != nil {
 		tlog.Error(c.Request.Context(), "acl list failed err:%v", err)
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "operation failed"))
+		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeAclFailed, "operation failed"))
 		return
 	}
 	c.JSON(http.StatusOK, uhttp.Success(rows))
@@ -179,7 +176,7 @@ func listServers(c *gin.Context) {
 	list, err := service.GetAclService().ServerList(c.Request.Context())
 	if err != nil {
 		tlog.Error(c.Request.Context(), "list servers failed err:%v", err)
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "list servers failed"))
+		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeAclFailed, "list servers failed"))
 		return
 	}
 	acks := make([]dto.ServerAck, 0, len(list))

@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/streasure/loginserver/internal/config"
-	"github.com/streasure/loginserver/internal/pkg/dto"
+	"github.com/streasure/loginserver/internal/errcode"
 
 	"github.com/streasure/util/ulimit"
 )
@@ -24,7 +24,7 @@ func RegisterRoutes() {
 		Name:          "login",
 		Max:           config.Get().Limits.LoginRatePerIP,
 		Window:        loginRateWindow,
-		RejectCode:    dto.CodeLoginRateLimited,
+		RejectCode:    errcode.CodeLoginRateLimited,
 		RejectMessage: "login rate limited",
 	})
 

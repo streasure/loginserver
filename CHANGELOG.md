@@ -27,11 +27,13 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
   取用；`Get` 未登记即 panic（fail-fast，装配顺序错误在首个取用点暴露而非
   深处 nil 解引用）。main 不再向仓内构造下发配置，仅向 util 组件
   （uperf/uredis/ugorm/ugin 等）传配置值——util 无法引用本仓 config 包
-- 哨兵错误集中到新包 `internal/errcode`：`ErrIPBlacklisted`/`ErrRoleBanned`
-  （原定义于 service）与 `ErrInvalidIP`/`ErrInvalidRoleID`（原定义于 dmodel）
-  统一收口到 `errorcode.go`，dmodel/service/httphandler 一律 `errcode.` 取用；
-  与 `dto/errorcode.go` 分工——那边是 wire 响应码（对外合约），这边是进程内
-  错误身份（errors.Is 判等）
+- 错误码全部集中到新包 `internal/errcode`（原 `dto/errorcode.go` 删除）：
+  业务响应码 `Code*`（1001-1008，wire 对外合约）与进程内哨兵 `ErrIPBlacklisted`/
+  `ErrRoleBanned`（原定义于 service）、`ErrInvalidIP`/`ErrInvalidRoleID`
+  （原定义于 dmodel）同处一册，dmodel/service/httphandler 一律 `errcode.`
+  取用；哨兵→响应码映射收进 `CodeMsg`（返回 matched 供调用方分级日志），
+  handler 不再手写 `errors.Is` 分支挑响应码——新增带响应码的哨兵只登记 errcode
+  一处，消费点零改动
 - HTTP 层去除 `Handler` 结构体：handler 全部改为包级函数（导出面收敛到仅
   `RegisterRoutes`），配置改经全局缓存取用——`config.LoadConfig` 加载即登记、
   消费点 `config.Get()` 直读，`RegisterRoutes` 随之改为无参

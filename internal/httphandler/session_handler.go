@@ -3,7 +3,7 @@ package httphandler
 import (
 	"net/http"
 
-	"github.com/streasure/loginserver/internal/pkg/dto"
+	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/loginserver/internal/rmodel"
 
 	"github.com/gin-gonic/gin"
@@ -35,7 +35,7 @@ func listSessions(c *gin.Context) {
 
 	sessions, err := rmodel.GetRepo().ListSessions(c.Request.Context(), limit, sgateFilter)
 	if err != nil {
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "list sessions failed"))
+		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeAclFailed, "list sessions failed"))
 		return
 	}
 	c.JSON(http.StatusOK, uhttp.Success(sessions))
@@ -46,12 +46,12 @@ func listSessions(c *gin.Context) {
 func listAccountSessions(c *gin.Context) {
 	accountID := c.Query("accountId")
 	if accountID == "" {
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeParamError, "accountId required"))
+		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeParamError, "accountId required"))
 		return
 	}
 	sgates, err := rmodel.GetRepo().SessionSgatesByAccount(c.Request.Context(), accountID)
 	if err != nil {
-		c.JSON(http.StatusOK, uhttp.Failure(dto.CodeAclFailed, "lookup failed"))
+		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeAclFailed, "lookup failed"))
 		return
 	}
 	c.JSON(http.StatusOK, uhttp.Success(gin.H{"accountId": accountID, "sgates": sgates}))
