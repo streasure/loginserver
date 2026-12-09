@@ -44,7 +44,7 @@ func newTestAclService() *AclService {
 	return &AclService{}
 }
 
-// loadTestData 加载测试数据到快照（模拟 Init 加载 MySQL）
+// loadTestData 加载测试数据到快照（模拟 Start 加载 MySQL）
 func loadTestData(svc *AclService, store *fakeAclStore) {
 	store.mu.Lock()
 	defer store.mu.Unlock()

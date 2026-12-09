@@ -21,6 +21,11 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- ACL 快照加载由组件 `Init` 移到 `Start`：容器两阶段（全部组件 Init 完成才
+  进入 Start）保证此时 ugorm/uredis 已建连，快照天然等到 MySQL 就绪，消除
+  「须在 gorm 之后 Init」的顺序依赖（main 装配注释同轮清理）；失败回滚语义
+  等价（Start 失败同样回滚全部已初始化组件后退出），业务组件 Add 仍先于
+  rpc/ugin，失败时尚无对外监听
 - 服务层去除内嵌存储依赖：`AclService` 删 `repo`/`redisTTL`、`LoginService`/
   `LoginServer` 删 `repo`——原三处各自 `rmodel.NewRepo(cfg.ServiceKey)` 重复
   构建并持有实例，改为组合根 `main` 构建一次、逻辑层经 `rmodel.GetRepo()` 取用

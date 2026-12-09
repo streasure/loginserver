@@ -57,7 +57,7 @@ func (d *aclData) clone() *aclData {
 // AclService 黑白名单/封禁角色/服务器列表服务。
 //
 // ACL（白/黑名单/封禁角色）读写模型——进程内全量快照，不设 Redis/回源读层：
-//   - 启动时从 MySQL 全量加载快照（白/黑名单/封禁角色），加载失败即启动失败（fail-fast）
+//   - Start 阶段从 MySQL 全量加载快照（白/黑名单/封禁角色），加载失败即启动失败（fail-fast）
 //   - 读路径：快照查询（零存储依赖，O(1) 纯 IP 精确匹配）；MySQL 抖动不阻断登录/校验
 //   - 写路径：MySQL 落库 → 本地快照即时应用（mu 串行化，本节点立即生效）
 //   - 多节点同步：依赖 MySQL 权威源 + 节点重启重新加载（写少读多，可接受短暂不同步）。
@@ -94,7 +94,7 @@ func GetServersCacheTTL() time.Duration {
 }
 
 // NewAclService 构造 ACL 服务：登记服务器列表缓存 TTL（配置由组合根显式下发）。
-// 快照加载在组件 Init（依赖 MySQL 就绪），失败即失败启动。
+// 快照加载在组件 Start（两阶段容器保证此时 MySQL 已建连），失败即失败启动。
 // 构造即登记为默认实例（GetAclService 取用）。
 func NewAclService(cfg *config.Config) *AclService {
 	serversCacheTTL.Store(int64(cfg.Acl.CacheTtl))
@@ -105,12 +105,17 @@ func NewAclService(cfg *config.Config) *AclService {
 
 func (s *AclService) Name() string { return "acl service" }
 
-// Init 组件启动：全量加载快照，失败即失败启动
-func (s *AclService) Init() error {
+// Start 组件启动：全量加载快照，失败即失败启动。
+// 放 Start 而非 Init：容器两阶段（全部组件 Init 完成才进入 Start）保证此时
+// ugorm/uredis 已建连，快照加载天然等到 MySQL 就绪，无需用 Order/Add 顺序
+// 表达「须在 gorm 之后」的依赖；Start 失败与 Init 失败同为回滚全部已初始化
+// 组件后退出，fail-fast 语义等价（业务组件 Add 仍先于 rpc/ugin，失败时
+// 对外监听尚未开始，零服务窗口）。
+func (s *AclService) Start() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := s.reload(ctx); err != nil {
-		return fmt.Errorf("acl snapshot init: %w", err)
+		return fmt.Errorf("acl snapshot start: %w", err)
 	}
 	if d := s.snap.Load(); d != nil {
 		tlog.Info(ctx, "acl snapshot loaded white:%d black:%d roles:%d", len(d.white), len(d.black), len(d.roles))
@@ -330,7 +335,7 @@ func (s *AclService) ServerList(ctx context.Context) ([]dmodel.ServerInfo, error
 	return list, nil
 }
 
-// snapshot 返回当前快照；未初始化（组件 Init 前的极早请求/单测）时同步加载一次
+// snapshot 返回当前快照；未初始化（组件 Start 前的极早请求/单测）时同步加载一次
 func (s *AclService) snapshot(ctx context.Context) (*aclData, error) {
 	if d := s.snap.Load(); d != nil {
 		return d, nil

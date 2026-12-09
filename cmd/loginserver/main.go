@@ -85,8 +85,9 @@ func main() {
 	// 须在业务组件（rpc/ugin）之前 Init，dmodel 经 ugorm.GetDbContext 取用
 	container.Add(ugorm.NewComponent(&conf.Db))
 
-	// ACL 服务：启动全量加载黑白名单/封禁角色快照（失败即失败启动），
-	// 写路径即时应用增量到本地快照；须在 gorm 之后 Init（快照加载依赖 MySQL）
+	// ACL 服务：Start 阶段全量加载黑白名单/封禁角色快照（失败即失败启动），
+	// 写路径即时应用增量到本地快照；快照依赖 MySQL，两阶段容器保证此时
+	// gorm/redis 已 Init 建连，无需排序依赖
 	container.Add(aclSvc)
 
 	// gRPC 业务组件
