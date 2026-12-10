@@ -65,5 +65,8 @@ db:
 
 acl:
   cacheTtl: 5m
-  adminIPs: ["127.0.0.1", "::1"]
+  # 管理接口来源 IP 白名单：一行一个精确 IP，空 = 拒绝全部管理请求
+  adminIPs:
+    - "127.0.0.1"
+    - "::1"
   trustedProxies: []
