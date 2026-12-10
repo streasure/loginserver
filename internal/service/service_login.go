@@ -98,7 +98,7 @@ func (s *LoginService) GenerateLoginToken(ctx context.Context, accountId string)
 	loginToken := uuid.NewUUID()
 
 	expireSec := config.Get().Limits.LoginTokenExpireSeconds
-	if err := rmodel.GetRepo().SetLoginToken(ctx, accountId, loginToken, expireSec); err != nil {
+	if err := rmodel.GetLoginTokenRepo().SetLoginToken(ctx, accountId, loginToken, expireSec); err != nil {
 		return "", err
 	}
 
@@ -160,7 +160,7 @@ func (s *LoginService) tokenValid(ctx context.Context, accountId, loginToken str
 		if stored, ok := s.cachedToken(accountId); ok {
 			return stored, nil
 		}
-		storedToken, err := rmodel.GetRepo().GetLoginToken(loaderCtx, accountId)
+		storedToken, err := rmodel.GetLoginTokenRepo().GetLoginToken(loaderCtx, accountId)
 		if err != nil {
 			return nil, err
 		}
@@ -198,7 +198,7 @@ func (s *LoginService) PrefetchLoginTokens(ctx context.Context, accountIds []str
 	if len(missing) == 0 {
 		return
 	}
-	tokens, err := rmodel.GetRepo().GetLoginTokens(context.WithoutCancel(ctx), missing)
+	tokens, err := rmodel.GetLoginTokenRepo().GetLoginTokens(context.WithoutCancel(ctx), missing)
 	if err != nil {
 		tlog.Warn(ctx, "prefetch login tokens failed count:%d err:%v", len(missing), err)
 		return
@@ -213,7 +213,7 @@ func (s *LoginService) PrefetchLoginTokens(ctx context.Context, accountIds []str
 }
 
 func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int32) (string, error) {
-	accountId, err := rmodel.GetRepo().GetAccount(ctx, openId, ptId)
+	accountId, err := rmodel.GetAccountRepo().GetAccount(ctx, openId, ptId)
 	if err != nil {
 		return "", err
 	}
@@ -224,7 +224,7 @@ func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int3
 	// SETNX 防并发首登双绑：两个并发 miss 各生成 UUID 后无条件 SET 会互相覆盖，
 	// 导致先返回的客户端拿到的 accountId 与最终绑定不一致
 	newID := uuid.NewUUID()
-	created, err := rmodel.GetRepo().SetAccountNX(ctx, openId, ptId, newID)
+	created, err := rmodel.GetAccountRepo().SetAccountNX(ctx, openId, ptId, newID)
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +233,7 @@ func (s *LoginService) BindAccount(ctx context.Context, openId string, ptId int3
 		return newID, nil
 	}
 	// 竞争失败：读取赢家的绑定，保证同一 openId 始终收敛到同一个 accountId
-	accountId, err = rmodel.GetRepo().GetAccount(ctx, openId, ptId)
+	accountId, err = rmodel.GetAccountRepo().GetAccount(ctx, openId, ptId)
 	if err != nil {
 		return "", err
 	}

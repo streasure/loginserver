@@ -10,6 +10,15 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// SessionRepo 会话缓存（踢人路由索引）与最近登录记录的数据访问。
+type SessionRepo struct{}
+
+// sessionRepo SessionRepo 单例：纯逻辑无状态，包级 var 直取（无构造/登记）。
+var sessionRepo = &SessionRepo{}
+
+// GetSessionRepo 返回会话缓存 repo（service / httphandler 请求期取用）。
+func GetSessionRepo() *SessionRepo { return sessionRepo }
+
 // 会话缓存（踢人路由索引，单向 Kick 模型）：
 //
 //	sess:conn:{sgateId}:{connId} hash  {account_id, ip, login_at}
@@ -29,16 +38,16 @@ import (
 // 封禁时 ZRANGE 解析 sgateId 去重后下发 Kick（纯 IP 精确索引，不支持网段）。
 const sessionCacheTTL = 24 * time.Hour
 
-func (r *Repo) sessionConnKey(sgateID, connID string) string {
-	return r.getKey("sess", "conn", sgateID, connID)
+func (r *SessionRepo) sessionConnKey(sgateID, connID string) string {
+	return getKey("sess", "conn", sgateID, connID)
 }
 
-func (r *Repo) sessionAcctKey(accountID string) string {
-	return r.getKey("sess", "acct", accountID)
+func (r *SessionRepo) sessionAcctKey(accountID string) string {
+	return getKey("sess", "acct", accountID)
 }
 
-func (r *Repo) sessionIPKey(ip string) string {
-	return r.getKey("sess", "ip", ip)
+func (r *SessionRepo) sessionIPKey(ip string) string {
+	return getKey("sess", "ip", ip)
 }
 
 // sessionMember 三键共用的集合成员：{sgateId}:{connId}
@@ -50,7 +59,7 @@ func sessionMember(sgateID, connID string) string {
 // acct/ip 为 zset：ZAdd 记 score=login_at + ZRemRangeByScore 裁掉 24h 窗口外
 // 成员（活跃索引有界），Expire 续期。
 // 失败不影响登录主流程（调用方 best-effort 记日志）。
-func (r *Repo) WriteSession(ctx context.Context, sgateID, connID, accountID, ip string) error {
+func (r *SessionRepo) WriteSession(ctx context.Context, sgateID, connID, accountID, ip string) error {
 	if sgateID == "" || connID == "" || accountID == "" {
 		return nil
 	}
@@ -94,7 +103,7 @@ func (r *Repo) WriteSession(ctx context.Context, sgateID, connID, accountID, ip 
 }
 
 // sessionSgates 从 zset 成员解析去重后的 sgateId 列表（成员格式 {sgateId}:{connId}）。
-func (r *Repo) sessionSgates(ctx context.Context, key string) ([]string, error) {
+func (r *SessionRepo) sessionSgates(ctx context.Context, key string) ([]string, error) {
 	rdb, err := GetRedisClient()
 	if err != nil {
 		return nil, err
@@ -120,7 +129,7 @@ func (r *Repo) sessionSgates(ctx context.Context, key string) ([]string, error) 
 }
 
 // SessionSgatesByIP 查询持有该 IP 会话的 sgate 实例（踢人路由）。
-func (r *Repo) SessionSgatesByIP(ctx context.Context, ip string) ([]string, error) {
+func (r *SessionRepo) SessionSgatesByIP(ctx context.Context, ip string) ([]string, error) {
 	if ip == "" {
 		return nil, nil
 	}
@@ -128,7 +137,7 @@ func (r *Repo) SessionSgatesByIP(ctx context.Context, ip string) ([]string, erro
 }
 
 // SessionSgatesByAccount 查询持有该账号会话的 sgate 实例（批量踢账号预留）。
-func (r *Repo) SessionSgatesByAccount(ctx context.Context, accountID string) ([]string, error) {
+func (r *SessionRepo) SessionSgatesByAccount(ctx context.Context, accountID string) ([]string, error) {
 	if accountID == "" {
 		return nil, nil
 	}
@@ -147,12 +156,12 @@ type SessionSummary struct {
 // ListSessions SCAN 扫码列出会话（admin 运维用）。
 // pattern：sess:conn:* 前缀；sgateFilter 非空时只返回该 sgate 的会话。
 // limit 控制最大返回条数。仅读，不改任何键。
-func (r *Repo) ListSessions(ctx context.Context, limit int, sgateFilter string) ([]SessionSummary, error) {
+func (r *SessionRepo) ListSessions(ctx context.Context, limit int, sgateFilter string) ([]SessionSummary, error) {
 	rdb, err := GetRedisClient()
 	if err != nil {
 		return nil, err
 	}
-	prefix := r.getKey("sess", "conn") + ":"
+	prefix := getKey("sess", "conn") + ":"
 	pattern := prefix + "*"
 	out := make([]SessionSummary, 0, 64)
 	var cursor uint64
@@ -199,13 +208,13 @@ func (r *Repo) ListSessions(ctx context.Context, limit int, sgateFilter string) 
 // lastLoginServerTTL 最近登录服务器记录保留时长（30天，支持登录 UI 推荐）
 const lastLoginServerTTL = 30 * 24 * time.Hour
 
-func (r *Repo) lastLoginServerKey(accountID string) string {
-	return r.getKey("last_login_server", accountID)
+func (r *SessionRepo) lastLoginServerKey(accountID string) string {
+	return getKey("last_login_server", accountID)
 }
 
 // SetLastLoginServer 记录账号最近登录的 serverID（ValidateLoginToken 成功时调用）。
 // best-effort，失败仅记日志不影响登录。
-func (r *Repo) SetLastLoginServer(ctx context.Context, accountID, serverID string) error {
+func (r *SessionRepo) SetLastLoginServer(ctx context.Context, accountID, serverID string) error {
 	if accountID == "" || serverID == "" {
 		return nil
 	}
@@ -219,7 +228,7 @@ func (r *Repo) SetLastLoginServer(ctx context.Context, accountID, serverID strin
 
 // GetLastLoginServer 查询账号最近登录的 serverID（登录 UI 用）。
 // 键不存在返回 ""。
-func (r *Repo) GetLastLoginServer(ctx context.Context, accountID string) (string, error) {
+func (r *SessionRepo) GetLastLoginServer(ctx context.Context, accountID string) (string, error) {
 	if accountID == "" {
 		return "", nil
 	}

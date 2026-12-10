@@ -12,7 +12,6 @@ import (
 	"github.com/streasure/loginserver/internal"
 	"github.com/streasure/loginserver/internal/config"
 	"github.com/streasure/loginserver/internal/httphandler"
-	"github.com/streasure/loginserver/internal/rmodel"
 	"github.com/streasure/loginserver/internal/service"
 
 	"github.com/streasure/util/component"
@@ -60,9 +59,8 @@ func main() {
 	// 服务实例装配 + HTTP 路由注册（须在 gin 组件启动前完成）：
 	// LoadConfig 已登记全局配置，仓内构造一律 config.Get() 取用、不收配置参数，
 	// httphandler 各域路由就近注册，业务经 service.GetAclService()/GetLoginService()
-	// 取用，main 不接触 ugin；Redis 数据访问在此构建一次（键前缀取 ServiceKey），
-	// 逻辑层经 rmodel.GetRepo() 取用，不内嵌为各 service 字段
-	rmodel.NewRepo()
+	// 取用，main 不接触 ugin；Redis 数据访问经 rmodel.GetXXRepo() 包级单例直取
+	// （repo 纯逻辑无状态，无需装配），不内嵌为各 service 字段
 	aclSvc := service.NewAclService()
 	loginSvc := service.NewLoginService(aclSvc)
 	httphandler.RegisterRoutes()

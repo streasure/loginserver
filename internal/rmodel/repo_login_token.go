@@ -7,14 +7,23 @@ import (
 	"github.com/streasure/util/tlog"
 )
 
+// LoginTokenRepo loginToken 数据访问。
+type LoginTokenRepo struct{}
+
+// loginTokenRepo LoginTokenRepo 单例：纯逻辑无状态，包级 var 直取（无构造/登记）。
+var loginTokenRepo = &LoginTokenRepo{}
+
+// GetLoginTokenRepo 返回 loginToken repo（service 请求期取用）。
+func GetLoginTokenRepo() *LoginTokenRepo { return loginTokenRepo }
+
 // loginTokenKey 拼接 loginToken 的 Redis key：
 // {belong}/{serverType}:{zone}:loginToken:{accountId}
-func (r *Repo) loginTokenKey(accountId string) string {
-	return r.getKey("loginToken", accountId)
+func (r *LoginTokenRepo) loginTokenKey(accountId string) string {
+	return getKey("loginToken", accountId)
 }
 
 // SetLoginToken 写入 loginToken，带过期时间
-func (r *Repo) SetLoginToken(ctx context.Context, accountId, token string, expireSeconds int64) error {
+func (r *LoginTokenRepo) SetLoginToken(ctx context.Context, accountId, token string, expireSeconds int64) error {
 	cli, err := GetRedisClient()
 	if err != nil {
 		return err
@@ -28,7 +37,7 @@ func (r *Repo) SetLoginToken(ctx context.Context, accountId, token string, expir
 }
 
 // GetLoginToken 读取 loginToken，key 不存在时返回空串和 redis.Nil
-func (r *Repo) GetLoginToken(ctx context.Context, accountId string) (string, error) {
+func (r *LoginTokenRepo) GetLoginToken(ctx context.Context, accountId string) (string, error) {
 	cli, err := GetRedisClient()
 	if err != nil {
 		return "", err
@@ -43,7 +52,7 @@ func (r *Repo) GetLoginToken(ctx context.Context, accountId string) (string, err
 
 // GetLoginTokens 批量读取 loginToken（MGET 合并往返）。
 // 已过期/不存在的条目不出现在返回 map 中；单次调用建议不超过数百 key。
-func (r *Repo) GetLoginTokens(ctx context.Context, accountIds []string) (map[string]string, error) {
+func (r *LoginTokenRepo) GetLoginTokens(ctx context.Context, accountIds []string) (map[string]string, error) {
 	if len(accountIds) == 0 {
 		return nil, nil
 	}

@@ -12,10 +12,11 @@ import (
 	"github.com/streasure/util/uredis"
 )
 
-// testRepo 测试专用 Repo（登记测试前缀，键在测试内自洽）
-func testRepo() *Repo {
+// testRepo 测试用会话 repo（前缀请求期读 config.Get().ServiceKey，登记测试
+// 前缀即可，无需构造登记）
+func testRepo() *SessionRepo {
 	config.Set(&config.Config{ServiceKey: "rmodel-test"})
-	return NewRepo()
+	return GetSessionRepo()
 }
 
 // setupSessionRedis 把 "rdb" 实例注册进 uredis 全局（rmodel 固定取用，DB 14
@@ -42,7 +43,7 @@ func setupSessionRedis(t *testing.T) {
 }
 
 // cleanupSessionKeys 删除测试产生的三键
-func cleanupSessionKeys(t *testing.T, repo *Repo, sgateID, connID, accountID, ip string) {
+func cleanupSessionKeys(t *testing.T, repo *SessionRepo, sgateID, connID, accountID, ip string) {
 	t.Helper()
 	rdb, err := GetRedisClient()
 	if err != nil {
@@ -53,16 +54,6 @@ func cleanupSessionKeys(t *testing.T, repo *Repo, sgateID, connID, accountID, ip
 		keys = append(keys, repo.sessionIPKey(ip))
 	}
 	_, _ = rdb.Del(context.Background(), keys...).Result()
-}
-
-// TestGetRepoReturnsRegisteredInstance NewRepo 构造即登记默认实例、GetRepo
-// 取回同一实例——HTTP handler 跨包取用的契约（登记缺失 = 运行期 nil 解引用）。
-func TestGetRepoReturnsRegisteredInstance(t *testing.T) {
-	config.Set(&config.Config{ServiceKey: "prefix-register"})
-	r := NewRepo()
-	if got := GetRepo(); got != r {
-		t.Fatalf("GetRepo=%p, want the instance built by NewRepo %p", got, r)
-	}
 }
 
 // TestGetLastLoginServer_MissingKey 键不存在返回 ("", nil)（redis.Nil 归一，

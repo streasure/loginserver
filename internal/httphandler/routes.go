@@ -26,9 +26,9 @@ func ApplyConfig(cfg *config.Config) {
 }
 
 // RegisterRoutes 注册全部 HTTP 路由（main 在配置加载后、gin 组件启动前调用
-// 一次，配置经 config.Get() 取用）。业务与数据访问均取组合根装配的实例：
+// 一次，配置经 config.Get() 取用）。业务与数据访问均取仓内现成实例：
 // ACL/登录经 service.GetAclService()/GetLoginService()，会话查询经
-// rmodel.GetRepo()，本包不持有任何服务字段。各域的 ugin.RegisterController
+// rmodel.GetSessionRepo()，本包不持有任何服务字段。各域的 ugin.RegisterController
 // 调用在对应 handler 文件内（registerXxxRoutes），本文件只做编排。
 func RegisterRoutes() {
 	// 单 IP 登录限速守卫（先于 bind/ACL，最省）：超限 429 拒绝，防单源刷号建号；

@@ -65,7 +65,7 @@ func (d *aclData) clone() *aclData {
 // 服务器列表（servers）单独一层：Redis per-key 缓存（TTL 写死
 // serverListCacheTTL）优先，miss 经 sf singleflight 合并回源 MySQL。
 //
-// 存储依赖不内嵌为字段：Redis 访问经 rmodel.GetRepo()（组合根构建登记）。
+// 存储依赖不内嵌为字段：Redis 访问经 rmodel.GetXXRepo()（包级单例直取）。
 type AclService struct {
 	component.BaseComponent
 	snap atomic.Pointer[aclData] // 全量快照（写路径原子替换）
@@ -245,7 +245,7 @@ func (s *AclService) AddBlackIP(ctx context.Context, ip, remark, operator string
 	tlog.Info(ctx, "acl add blacklist ip:%s operator:%s", norm, operator)
 	s.applyBlackIP(norm, true)
 	// 先落权威库、再 best-effort 踢在线连接（2s 超时/台，失败不回滚）。
-	kickIPAfterBan(ctx, rmodel.GetRepo(), norm)
+	kickIPAfterBan(ctx, norm)
 	return nil
 }
 
@@ -274,7 +274,7 @@ func (s *AclService) AddBannedRole(ctx context.Context, roleID, reason, operator
 	tlog.Info(ctx, "acl add banned role:%s operator:%s", roleID, operator)
 	s.applyRole(roleID, true)
 	// 先落权威库、再 best-effort 踢在线连接（2s 超时/台，失败不回滚）
-	kickAccountAfterBan(ctx, rmodel.GetRepo(), roleID)
+	kickAccountAfterBan(ctx, roleID)
 	return nil
 }
 
@@ -293,7 +293,7 @@ func (s *AclService) RemoveBannedRole(ctx context.Context, roleID, operator stri
 
 // ServerList 服务器列表（Redis 缓存优先，miss 单飞回源 MySQL）
 func (s *AclService) ServerList(ctx context.Context) ([]dmodel.ServerInfo, error) {
-	repo := rmodel.GetRepo()
+	repo := rmodel.GetServersRepo()
 	if list, ok := repo.GetServersCache(ctx); ok {
 		return list, nil
 	}

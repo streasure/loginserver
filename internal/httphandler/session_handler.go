@@ -33,7 +33,7 @@ func listSessions(c *gin.Context) {
 	limit := listLimit(c, sessionListDefaultLimit, sessionListMaxLimit)
 	sgateFilter := c.Query("sgateId")
 
-	sessions, err := rmodel.GetRepo().ListSessions(c.Request.Context(), limit, sgateFilter)
+	sessions, err := rmodel.GetSessionRepo().ListSessions(c.Request.Context(), limit, sgateFilter)
 	if err != nil {
 		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeAclFailed, "list sessions failed"))
 		return
@@ -49,7 +49,7 @@ func listAccountSessions(c *gin.Context) {
 		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeParamError, "accountId required"))
 		return
 	}
-	sgates, err := rmodel.GetRepo().SessionSgatesByAccount(c.Request.Context(), accountID)
+	sgates, err := rmodel.GetSessionRepo().SessionSgatesByAccount(c.Request.Context(), accountID)
 	if err != nil {
 		c.JSON(http.StatusOK, uhttp.Failure(errcode.CodeAclFailed, "lookup failed"))
 		return

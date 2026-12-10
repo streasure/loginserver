@@ -21,6 +21,12 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- repo 层按业务域拆分：单一 `Repo` + `NewRepo()` 组合根登记模式删除，改为
+  `AccountRepo`/`LoginTokenRepo`/`ServersRepo`/`SessionRepo` 四个无状态
+  repo 类型——包级 var 单例 + `GetXXRepo()` 供 service/httphandler 请求期
+  取用；键前缀改请求期读 `config.Get().ServiceKey`（identity 派生、构造期
+  定死恒定），共享层只剩 `GetRedisClient`/`getKey`；main 去掉
+  `rmodel.NewRepo()` 装配，kick 函数去掉 repo 参数直取 `GetSessionRepo()`
 - 配置面收敛：删除 `acl.cacheTtl`（服务器列表 Redis 缓存 TTL 改为 service 层
   写死常量 `serverListCacheTTL` = 5m，固定值无调参价值）与 `acl.trustedProxies`
   （不信任 `X-Forwarded-For`，gin 只信 TCP 对端为 ugin 默认，不传该 option 即可；
