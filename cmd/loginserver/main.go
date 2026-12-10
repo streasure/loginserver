@@ -156,15 +156,21 @@ func main() {
 	tlog.Info(context.TODO(), "loginserver stopped")
 }
 
-// onConfigSwap 配置热更新回调（reloader OnSwap）：登记新配置——请求期读取点
-// （adminIPs、token 有效期、缓存窗口、cacheTtl）换指针即时生效 → 运营参数
-// re-apply（限速阈值）→ 不可热更字段变更告警（构造期定死，只能重启落地）。
-func onConfigSwap(old, new *config.Config) {
+// onConfigSwap 配置热更新回调（reloader OnSwap）：以现役 config.Get() 为
+// 基准比对——restartRequired 字段（端口/身份/连接类，构造期冻结给 gin/etcd/
+// Redis/gRPC 注册）任一变更即整单拒绝：不登记、不 re-apply，保证 config.Get()
+// 永远等于运行现实（与 sgate handleConfigUpdate 的 fail-closed 同款），文件
+// 改回即自愈恢复；纯运营参数变更才登记新配置（请求期读取点 adminIPs、token
+// 有效期、缓存窗口、cacheTtl 换指针即时生效）+ re-apply（限速阈值）。
+// 比对基准取现役而非 reload 基线：拒绝一轮后基线已前移，回改文件时仍按
+// 「与运行现实的差异」正确放行。
+func onConfigSwap(_ *config.Config, new *config.Config) {
+	if changed := restartRequired(config.Get(), new); len(changed) > 0 {
+		tlog.Warn(context.TODO(), "config update rejected, restart required, changed:%s", strings.Join(changed, ","))
+		return
+	}
 	config.Set(new)
 	httphandler.ApplyConfig(new)
-	if changed := restartRequired(old, new); len(changed) > 0 {
-		tlog.Warn(context.TODO(), "config reloaded, restart required, changed:%s", strings.Join(changed, ","))
-	}
 }
 
 // restartRequired 列出「构造期定死、换全局指针不生效」且发生变更的配置段：

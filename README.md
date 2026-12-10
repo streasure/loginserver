@@ -62,7 +62,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 
 **配置热更新**：固定 10s 周期（`uconfig/reload` 写死，无配置项）定时整份重载 yaml（与启动同一加载入口，含 ServiceKey 派生）；内容未变跳过，加载失败（文件写一半/未知键/格式错）保留旧配置继续服务。
 **即时生效**（请求期读取或热更回调 re-apply）：`limits.loginRatePerIP`、`limits.loginTokenExpireSeconds`、`limits.validateTokenCacheTtl`（窗口变更重建缓存，丢弃旧窗口仅回源 Redis）、`acl.adminIPs`、`acl.cacheTtl`。
-**需重启生效**（构造期定死）：端口、身份（`belong`/`serverType`/`zone`/`serverId`）、`serviceKey`、redis/db/etcd 连接参数、`perf`/`load`、`acl.trustedProxies`——这些字段变更时日志告警 `restart required`，改完须重启进程才落地。
+**需重启生效**（构造期定死）：端口、身份（`belong`/`serverType`/`zone`/`serverId`）、`serviceKey`、redis/db/etcd 连接参数、`perf`/`load`、`acl.trustedProxies`——这些字段变更会被**整单拒绝**（整个更新不生效，日志告警 `restart required`，文件改回即自愈），保证 `config.Get()` 始终等于运行现实；须重启进程才落地。
 
 配置分层原则：**启动引导配置**（端口/连接串/池参数/白名单）进 yaml，**业务持久状态**（黑白名单/封禁角色/服务器列表）进 MySQL，**运行时可重建状态**（会话索引/列表缓存）进 Redis——数据类配置不放系统参数层，因为连接 Redis/MySQL 本身就需要配置（引导依赖不能自指）；密钥同理：连接串先于一切存在，单独放 env 只增加一层而解决不了引导问题，故随 yaml 部署（`chmod 600` 保护即可）。
 

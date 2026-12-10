@@ -28,7 +28,8 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
   校验缓存窗口、cacheTtl）换指针即时生效——`LoginService` 去掉 `cfg` 捕获字段
   改请求期读、校验缓存由 `sync.Once` 改为 ttl 快照比对（变更即重建，丢弃旧
   窗口仅回源 Redis）、`serversCacheTTL` 登记原子删除改直读 `config.Get()`。
-  端口/身份/连接类构造期定死，变更告警 `restart required`（须重启落地）
+  端口/身份/连接类构造期定死，变更**整单拒绝**（不生效、告警
+  `restart required`，文件改回即自愈）——`config.Get()` 恒等于运行现实
 - 配置获取收敛为全局单一口径：仓内构造全部去掉 `*config.Config` 参数
   （NewAclService/NewLoginService/NewLoginGrpcServer/AdminAuthUnaryInterceptor/
   RegisterSgateClients/NewEtcdComponent/NewRepo），构造内 `config.Get()`
