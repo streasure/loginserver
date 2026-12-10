@@ -31,6 +31,11 @@ type Config struct {
 	Db     ugorm.Config `yaml:"db"`   // 业务库（白/黑名单、封禁角色、服务器列表），yaml 形态对齐 ugorm.Config
 	Acl    AclConfig    `yaml:"acl"`  // 黑白名单/封禁检测的缓存与管理接口配置
 
+	// ReloadInterval 配置热更新周期（uconfig/reload 定时整份重载），0 = 关闭。
+	// 运营参数（限速阈值 / token 有效期与校验缓存窗口 / adminIPs / cacheTtl）
+	// 即时生效；端口、身份、连接类等构造期定死字段的变更只告警需重启
+	ReloadInterval time.Duration `yaml:"reloadInterval" default:"30s"`
+
 	// ServiceKey 唯一服务键：{belong}/{serverType}:{zone}（udiscovery.JoinServiceID
 	// 约定，serverType 取 protocol enums）。gin 组件名、Redis 业务键前缀、etcd
 	// 注册/发现 ID 三处同值——全系统只此一个键，由 LoadConfig 派生、不进 yaml。
@@ -109,16 +114,26 @@ func Get() *Config {
 // 运行期不得改写——配置在装配期定死，无热更新语义。
 func Set(cfg *Config) { defaultConfig.Store(cfg) }
 
-// LoadConfig 加载配置文件，返回配置实例并登记为全局配置（Get 取用）。
-// 本层不做业务校验：连接类（redis/db/etcd/trustedProxies）由组件启动期
-// 校验兜底即失败，身份与业务参数缺项由消费点按各自语义兜住（adminIPs 空
-// = fail-closed 拒绝、cacheTtl=0 = 跳过缓存写）。
-func LoadConfig(configFile ...string) (*Config, error) {
+// Load 加载配置文件并派生字段（ServiceKey 等，不进 yaml），不登记全局。
+// 启动 LoadConfig 与热更新重载共用本入口，保证解析与派生口径唯一。
+func Load(configFile ...string) (*Config, error) {
 	cfg, err := uconfig.Load[Config](configFile...)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ServiceKey = udiscovery.JoinServiceID(cfg.Belong, enums.ServerType_SERVER_TYPE_LOGINSERVER, cfg.Zone)
+	return cfg, nil
+}
+
+// LoadConfig 加载配置文件，返回配置实例并登记为全局配置（Get 取用）。
+// 本层不做业务校验：连接类（redis/db/etcd/trustedProxies）由组件启动期
+// 校验兜底即失败，身份与业务参数缺项由消费点按各自语义兜住（adminIPs 空
+// = fail-closed 拒绝、cacheTtl=0 = 跳过缓存写）。
+func LoadConfig(configFile ...string) (*Config, error) {
+	cfg, err := Load(configFile...)
+	if err != nil {
+		return nil, err
+	}
 	Set(cfg)
 	return cfg, nil
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"reflect"
+	"strings"
 
 	internalcomponent "github.com/streasure/loginserver/internal/component"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/streasure/util/component"
 	"github.com/streasure/util/netutil"
 	"github.com/streasure/util/tlog"
+	"github.com/streasure/util/uconfig/reload"
 	"github.com/streasure/util/udiscovery"
 	"github.com/streasure/util/ugin"
 	"github.com/streasure/util/ugorm"
@@ -46,7 +49,8 @@ func main() {
 	}
 	defer tlog.Close()
 
-	// 加载配置：实例由组合根持有，沿构造参数显式下发（包内无全局配置态）
+	// 加载配置：LoadConfig 即登记全局配置（config.Get），仓内构造与消费点
+	// 一律请求期取用，不沿构造参数逐层下发
 	conf, err := config.LoadConfig(*confFiles)
 	if err != nil {
 		tlog.Error(context.TODO(), "load config failed error:%v", err)
@@ -125,6 +129,25 @@ func main() {
 	// pprof
 	container.Add(upprof.NewUPprofComponent(netutil.PortAddr(conf.Ports.PprofPort)))
 
+	// 配置热更新（reloadInterval，0=关闭）：周期经 config.Load 整份重拉（与
+	// 启动同一入口，含 ServiceKey 派生），变化时 OnSwap 登记新配置 + 运营参数
+	// re-apply；端口/身份/连接类构造期定死，变更只告警需重启。组件 Order 最大
+	// （uconfig/reload 内设定）：最后启动、最先停循环
+	if conf.ReloadInterval > 0 {
+		reloader, err := reload.New(reload.Config[config.Config]{
+			Interval: conf.ReloadInterval,
+			Load: func() (*config.Config, error) {
+				return config.Load(*confFiles)
+			},
+			OnSwap: onConfigSwap,
+		})
+		if err != nil {
+			tlog.Error(context.TODO(), "create config reloader failed:%v", err)
+			return
+		}
+		container.Add(reloader)
+	}
+
 	tlog.Info(context.TODO(), "loginserver starting belong:%s serverType:%s zone:%s serverId:%s httpAddr:%d grpcAddr:%d",
 		conf.Belong, conf.ServerType, conf.Zone, conf.ServerId, conf.Ports.HttpAddr, conf.Ports.GrpcServiceAddr)
 
@@ -134,4 +157,53 @@ func main() {
 	}
 
 	tlog.Info(context.TODO(), "loginserver stopped")
+}
+
+// onConfigSwap 配置热更新回调（reloader OnSwap）：登记新配置——请求期读取点
+// （adminIPs、token 有效期、缓存窗口、cacheTtl）换指针即时生效 → 运营参数
+// re-apply（限速阈值）→ 不可热更字段变更告警（构造期定死，只能重启落地）。
+func onConfigSwap(old, new *config.Config) {
+	config.Set(new)
+	httphandler.ApplyConfig(new)
+	if changed := restartRequired(old, new); len(changed) > 0 {
+		tlog.Warn(context.TODO(), "config reloaded, restart required, changed:%s", strings.Join(changed, ","))
+	}
+}
+
+// restartRequired 列出「构造期定死、换全局指针不生效」且发生变更的配置段：
+// 端口/身份/连接类/运行时参数，这些变更必须重启进程才落地。
+func restartRequired(old, new *config.Config) []string {
+	var changed []string
+	if old.Belong != new.Belong || old.ServerType != new.ServerType ||
+		old.Zone != new.Zone || old.ServerId != new.ServerId {
+		changed = append(changed, "identity(belong/serverType/zone/serverId)")
+	}
+	if old.ServiceKey != new.ServiceKey {
+		changed = append(changed, "serviceKey")
+	}
+	if old.Ports != new.Ports {
+		changed = append(changed, "ports")
+	}
+	if !reflect.DeepEqual(old.Redis, new.Redis) {
+		changed = append(changed, "redis")
+	}
+	if !reflect.DeepEqual(old.Db, new.Db) {
+		changed = append(changed, "db")
+	}
+	if !reflect.DeepEqual(old.Etcd, new.Etcd) {
+		changed = append(changed, "etcd")
+	}
+	if !reflect.DeepEqual(old.Perf, new.Perf) {
+		changed = append(changed, "perf")
+	}
+	if !reflect.DeepEqual(old.Load, new.Load) {
+		changed = append(changed, "load")
+	}
+	if !reflect.DeepEqual(old.Acl.TrustedProxies, new.Acl.TrustedProxies) {
+		changed = append(changed, "acl.trustedProxies")
+	}
+	if old.ReloadInterval != new.ReloadInterval {
+		changed = append(changed, "reloadInterval")
+	}
+	return changed
 }

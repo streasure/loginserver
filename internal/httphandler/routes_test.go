@@ -45,3 +45,24 @@ func TestRegisterRoutesRegistersAllRoutes(t *testing.T) {
 		t.Errorf("registered %d routes, want %d", len(mappings), len(want))
 	}
 }
+
+// TestApplyConfigRetunesLoginLimiter 热更 re-apply：登记新配置后限速阈值即时
+// 调整（注册时 max=0 关闭 → ApplyConfig 后按新阈值放行/拒绝，SetMax 语义
+// 在 util/ulimit 单测）。依赖上例先完成注册（同文件顺序保证，RegisterRoutes
+// 仅可调用一次）。
+func TestApplyConfigRetunesLoginLimiter(t *testing.T) {
+	config.Set(&config.Config{Limits: config.LimitInfo{LoginRatePerIP: 2}})
+	ApplyConfig(config.Get())
+	for i := 1; i <= 2; i++ {
+		if ok, _ := loginRateLimiter.Allow("7.7.7.7"); !ok {
+			t.Fatalf("request %d within new limit must pass", i)
+		}
+	}
+	if ok, _ := loginRateLimiter.Allow("7.7.7.7"); ok {
+		t.Fatal("request 3 over new limit must be rejected")
+	}
+
+	// 复位关闭态，不污染后到用例
+	config.Set(&config.Config{})
+	ApplyConfig(config.Get())
+}

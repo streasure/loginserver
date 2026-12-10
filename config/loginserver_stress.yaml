@@ -6,6 +6,9 @@ serverType: "LoginServer"
 zone: "default"
 serverId: "loginserver-1"
 
+# 关闭配置热更新：压测期间不保留任何后台重载活动（与 loginRatePerIP=0 同为确定性）
+reloadInterval: 0
+
 ports:
   httpAddr: 10001
   grpcServiceAddr: 10002

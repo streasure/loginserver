@@ -59,11 +59,11 @@ func (d *aclData) clone() *aclData {
 //     当前无 gen 版本号轮询/写后广播，跨节点新鲜度以对端重启为界——如需收敛加速，
 //     正解是事件驱动触发已有 reload()（保持读路径本地），而非把读改成回源
 //
-// 服务器列表（servers）单独一层：Redis per-key 缓存（TTL 见 cfg.Acl.CacheTtl，
-// 经 GetServersCacheTTL 取用）优先，miss 经 sf singleflight 合并回源 MySQL。
+// 服务器列表（servers）单独一层：Redis per-key 缓存（TTL 请求期读
+// config.Get().Acl.CacheTtl，热更新换指针即生效）优先，miss 经 sf singleflight 合并回源 MySQL。
 //
 // 存储依赖不内嵌为字段：Redis 访问经 rmodel.GetRepo()（组合根构建登记）、
-// 缓存 TTL 经 GetServersCacheTTL()（NewAclService 装配时登记）取用。
+// 缓存 TTL 经 config.Get() 请求期取用。
 type AclService struct {
 	component.BaseComponent
 	snap atomic.Pointer[aclData] // 全量快照（写路径原子替换）
@@ -78,21 +78,10 @@ var defaultAcl atomic.Pointer[AclService]
 // GetAclService 返回组合根装配的 ACL 服务（未装配返回 nil）。
 func GetAclService() *AclService { return defaultAcl.Load() }
 
-// serversCacheTTL 服务器列表 Redis 缓存 TTL（cfg.Acl.CacheTtl）。组合根经
-// NewAclService 装配时登记，ServerList 经 GetServersCacheTTL 取用——与 repo
-// 同为取用组合根装配的依赖，不内嵌为 AclService 字段。
-var serversCacheTTL atomic.Int64
-
-// GetServersCacheTTL 返回登记的服务器列表缓存 TTL（未装配返回 0，ServerList 视为不写缓存）。
-func GetServersCacheTTL() time.Duration {
-	return time.Duration(serversCacheTTL.Load())
-}
-
-// NewAclService 构造 ACL 服务：登记服务器列表缓存 TTL（配置取全局登记实例）。
+// NewAclService 构造 ACL 服务（配置请求期经 config.Get() 取用）。
 // 快照加载在组件 Start（两阶段容器保证此时 MySQL 已建连），失败即失败启动。
 // 构造即登记为默认实例（GetAclService 取用）。
 func NewAclService() *AclService {
-	serversCacheTTL.Store(int64(config.Get().Acl.CacheTtl))
 	s := &AclService{}
 	defaultAcl.Store(s)
 	return s
@@ -315,8 +304,8 @@ func (s *AclService) ServerList(ctx context.Context) ([]dmodel.ServerInfo, error
 		if err != nil {
 			return nil, err
 		}
-		// TTL 未装配（0）时跳过写缓存：redis EX 0 为永不过期，不能落键
-		if ttl := GetServersCacheTTL(); ttl > 0 {
+		// TTL 为 0（未配置）时跳过写缓存：redis EX 0 为永不过期，不能落键
+		if ttl := config.Get().Acl.CacheTtl; ttl > 0 {
 			if err := repo.SetServersCache(loaderCtx, list, ttl); err != nil {
 				tlog.Warn(loaderCtx, "acl: set server list cache failed err:%v", err)
 			}
