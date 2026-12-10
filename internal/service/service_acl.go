@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/streasure/loginserver/internal/config"
 	"github.com/streasure/loginserver/internal/dmodel"
 	"github.com/streasure/loginserver/internal/errcode"
 	"github.com/streasure/loginserver/internal/rmodel"
@@ -18,6 +17,10 @@ import (
 	"github.com/streasure/util/tlog"
 	"golang.org/x/sync/singleflight"
 )
+
+// serverListCacheTTL 服务器列表 Redis 缓存 TTL（写死 5m：原 acl.cacheTtl
+// 配置项删除——固定值无调参价值，少一个配置面）。
+const serverListCacheTTL = 5 * time.Minute
 
 // aclData 全量 ACL 内存快照（白名单/黑名单/封禁角色）。
 // IP 条目一律为规范化纯 IP 键，精确匹配（O(1) 查；不支持网段/CIDR）。
@@ -59,11 +62,10 @@ func (d *aclData) clone() *aclData {
 //     当前无 gen 版本号轮询/写后广播，跨节点新鲜度以对端重启为界——如需收敛加速，
 //     正解是事件驱动触发已有 reload()（保持读路径本地），而非把读改成回源
 //
-// 服务器列表（servers）单独一层：Redis per-key 缓存（TTL 请求期读
-// config.Get().Acl.CacheTtl，热更新换指针即生效）优先，miss 经 sf singleflight 合并回源 MySQL。
+// 服务器列表（servers）单独一层：Redis per-key 缓存（TTL 写死
+// serverListCacheTTL）优先，miss 经 sf singleflight 合并回源 MySQL。
 //
-// 存储依赖不内嵌为字段：Redis 访问经 rmodel.GetRepo()（组合根构建登记）、
-// 缓存 TTL 经 config.Get() 请求期取用。
+// 存储依赖不内嵌为字段：Redis 访问经 rmodel.GetRepo()（组合根构建登记）。
 type AclService struct {
 	component.BaseComponent
 	snap atomic.Pointer[aclData] // 全量快照（写路径原子替换）
@@ -304,11 +306,8 @@ func (s *AclService) ServerList(ctx context.Context) ([]dmodel.ServerInfo, error
 		if err != nil {
 			return nil, err
 		}
-		// TTL 为 0（未配置）时跳过写缓存：redis EX 0 为永不过期，不能落键
-		if ttl := config.Get().Acl.CacheTtl; ttl > 0 {
-			if err := repo.SetServersCache(loaderCtx, list, ttl); err != nil {
-				tlog.Warn(loaderCtx, "acl: set server list cache failed err:%v", err)
-			}
+		if err := repo.SetServersCache(loaderCtx, list, serverListCacheTTL); err != nil {
+			tlog.Warn(loaderCtx, "acl: set server list cache failed err:%v", err)
 		}
 		return list, nil
 	})

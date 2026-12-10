@@ -21,6 +21,12 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 配置面收敛：删除 `acl.cacheTtl`（服务器列表 Redis 缓存 TTL 改为 service 层
+  写死常量 `serverListCacheTTL` = 5m，固定值无调参价值）与 `acl.trustedProxies`
+  （不信任 `X-Forwarded-For`，gin 只信 TCP 对端为 ugin 默认，不传该 option 即可；
+  反代后 ClientIP 恒为反代地址，管理白名单直接填反代 IP）——两键从样例 yaml
+  删除，残留旧键会因未知键加载失败，需同步清理；`restartRequired` 去掉
+  trustedProxies 对比项，AclConfig 只剩 adminIPs
 - 配置热更新（`uconfig/reload` 组件，周期写死 10s、无配置项）：
   定时经 `config.Load`（新拆出的共用入口 = uconfig.Load + ServiceKey 派生，
   启动 `LoadConfig` 与热更同源）整份重载，变化时 `config.Set` 登记 +

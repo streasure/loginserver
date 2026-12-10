@@ -41,7 +41,6 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 | `etcd.endpoints` / `etcd.servicePrefix` | 非空 | 注册与发现 |
 | `db.configs.<名>.host` / `dbname` / `uid` | 非空（至少一个实例） | 业务库；池参数 `maxIdleConns`/`maxOpenConns`/`maxIdleSeconds`/`maxLifeSeconds` 非负 |
 | `limits.loginTokenExpireSeconds` | >0（默认 `86400`） | loginToken 有效期（秒） |
-| `acl.cacheTtl` | >0（默认 `5m`） | 服务器列表 Redis 缓存 TTL |
 | `acl.adminIPs` | 非空（至少 1 条合法纯 IP） | 管理接口来源 IP 白名单（HTTP 管理接口 + gRPC 管理类 RPC 共用，仅精确 IP 不支持网段），空 = 拒绝全部 |
 
 **可选项与默认值**（未配置即用默认，完整形态见 `config/loginserver.yaml` 行内注释）：
@@ -54,15 +53,14 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 | `perf.memoryLimitPercent` | `90` | 软内存上限 = 机器总内存 × 百分比；`0` 跳过 |
 | `load.cpuLimit` / `memLimit` / `cpuReject` / `memReject` | 全 `0` = 不启用 | 自适应准入软/硬边界（%），硬边界须大于软边界；`interval`/`sustain`/`cooldown`/`release`/`apiAddr` 有默认（`2s`/`3s`/`10s`/`5`/关闭） |
 | `etcd.leaseTTL` | `10s` | 注册租约时长 |
-| `acl.trustedProxies` | `[]` | 信任的反代 IP（仅精确 IP，防 `X-Forwarded-For` 伪造）；**直连部署保持空**，部署在反代/SLB 之后必须配置，否则对端 IP 取到反代地址。管理接口白名单判定同样受它影响（反代场景见下） |
 | `redis` 池/时长参数 | util 默认 | `readTimeout`/`writeTimeout`/`poolSize` 等，详见 util 文档 uredis 章节 |
 | `db` 池参数 | ugorm 默认 | `configs` 组织实例，详见 util 文档 ugorm 章节 |
 
 **环境变量**：无。全部配置走 yaml（含 `acl.adminIPs` 管理白名单），本服务不读任何环境变量。
 
 **配置热更新**：固定 10s 周期（`uconfig/reload` 写死，无配置项）定时整份重载 yaml（与启动同一加载入口，含 ServiceKey 派生）；内容未变跳过，加载失败（文件写一半/未知键/格式错）保留旧配置继续服务。
-**即时生效**（请求期读取或热更回调 re-apply）：`limits.loginRatePerIP`、`limits.loginTokenExpireSeconds`、`limits.validateTokenCacheTtl`（窗口变更重建缓存，丢弃旧窗口仅回源 Redis）、`acl.adminIPs`、`acl.cacheTtl`。
-**需重启生效**（构造期定死）：端口、身份（`belong`/`serverType`/`zone`/`serverId`）、`serviceKey`、redis/db/etcd 连接参数、`perf`/`load`、`acl.trustedProxies`——这些字段变更会被**整单拒绝**（整个更新不生效，日志告警 `restart required`，文件改回即自愈），保证 `config.Get()` 始终等于运行现实；须重启进程才落地。
+**即时生效**（请求期读取或热更回调 re-apply）：`limits.loginRatePerIP`、`limits.loginTokenExpireSeconds`、`limits.validateTokenCacheTtl`（窗口变更重建缓存，丢弃旧窗口仅回源 Redis）、`acl.adminIPs`。
+**需重启生效**（构造期定死）：端口、身份（`belong`/`serverType`/`zone`/`serverId`）、`serviceKey`、redis/db/etcd 连接参数、`perf`/`load`——这些字段变更会被**整单拒绝**（整个更新不生效，日志告警 `restart required`，文件改回即自愈），保证 `config.Get()` 始终等于运行现实；须重启进程才落地。
 
 配置分层原则：**启动引导配置**（端口/连接串/池参数/白名单）进 yaml，**业务持久状态**（黑白名单/封禁角色/服务器列表）进 MySQL，**运行时可重建状态**（会话索引/列表缓存）进 Redis——数据类配置不放系统参数层，因为连接 Redis/MySQL 本身就需要配置（引导依赖不能自指）；密钥同理：连接串先于一切存在，单独放 env 只增加一层而解决不了引导问题，故随 yaml 部署（`chmod 600` 保护即可）。
 
@@ -133,8 +131,7 @@ mysql -h 127.0.0.1 -u root -proot < sql/create_tables.sql
 
 登录 `/api/v1/login` **信任前提**：`openId`/`ptId` 由客户端直传，服务端不做平台验签
 （无第三方票据集成），知道他人 openId 即可以其身份换取 loginToken。因此该接口必须
-部署在**平台鉴权之后**，或收敛于**内网/反代 ACL** 内（配合 `acl.trustedProxies`），
-端口不对公网暴露。
+部署在**平台鉴权之后**，或收敛于**内网/反代 ACL** 内，端口不对公网暴露。
 接口带**单 IP 限速**兜底防单源刷号（`limits.loginRatePerIP`，默认 30 次/10s，0=关闭；
 超限 HTTP 429 + `code=1008`，进程内有界计数，压测配置置 0 防误伤）；公网可达场景仍
 建议网关/SLB 前置限速，并接入平台票据验签（需外部凭证，本服务未做）。
@@ -161,11 +158,11 @@ token 不匹配直接返回 `valid=false`。
 
 管理接口（ACL 增删查、会话列表，服务器列表除外）按**来源 IP 白名单**准入：对端地址须命中
 配置 `acl.adminIPs`（仅精确 IP），未命中返回 403 + `code=1006`（source ip not allowed）。
-判定取 `ClientIP()`（受 `acl.trustedProxies` 约束，空 = 只信 TCP 对端，`X-Forwarded-For`
-伪造绕不过）；白名单为空一律拒绝（fail-closed）。增删直接写 MySQL 并同步应用本地快照。
+判定取 `ClientIP()`（固定只信 TCP 对端，`X-Forwarded-For` 伪造绕不过）；
+白名单为空一律拒绝（fail-closed）。增删直接写 MySQL 并同步应用本地快照。
 
-反代/SLB 后部署时对端是反代地址，两种配法二选一：白名单直接写反代 IP；或配好 `trustedProxies`
-后写真实客户端 IP（运维机各台真实 IP，仅精确匹配）。gRPC 侧管理类 RPC（当前 proto 未暴露，拦截器为未来
+反代/SLB 后部署时 ClientIP 恒为反代地址（不信任 XFF）：白名单直接写反代 IP
+（或在反代层做来源管控）。gRPC 侧管理类 RPC（当前 proto 未暴露，拦截器为未来
 新增 RPC 的默认护栏）同样按对端 IP 走 `acl.adminIPs`，`ValidateLoginToken`/
 `BatchValidateLoginTokens`/Health 在免准入白名单内，不受影响。
 

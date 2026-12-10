@@ -3,7 +3,6 @@ package config
 import (
 	"net/netip"
 	"sync/atomic"
-	"time"
 
 	"github.com/streasure/protocol/enums"
 	"github.com/streasure/util/uconfig"
@@ -61,19 +60,14 @@ type LimitInfo struct {
 	LoginRatePerIP int `yaml:"loginRatePerIP" default:"30"`
 }
 
-// AclConfig ACL（黑白名单/封禁角色）与服务器列表配置。
-// 白/黑名单/封禁角色走进程内全量快照（启动加载 + 写路径即时应用，无 Redis 依赖）；
-// 服务器列表读写 Redis per-key 缓存，cacheTtl 为该缓存的 TTL。
+// AclConfig ACL（黑白名单/封禁角色）与管理接口准入配置。
+// 白/黑名单/封禁角色走进程内全量快照（启动加载 + 写路径即时应用，无 Redis 依赖）。
 type AclConfig struct {
-	CacheTtl time.Duration `yaml:"cacheTtl" default:"5m"`
 	// AdminIPs 管理接口来源 IP 白名单（HTTP 管理接口与 gRPC 管理类 RPC 共用，
 	// 仅精确 IP，不支持网段）：仅对端地址命中白名单才放行，空 = 拒绝全部
-	// （fail-closed）。来源经 c.ClientIP()（gin，受 trustedProxies
-	// 约束）取真实对端，XFF 伪造绕不过。
+	// （fail-closed）。来源经 c.ClientIP()（gin，固定只信 TCP 对端）取真实
+	// 对端，X-Forwarded-For 伪造绕不过。
 	AdminIPs []string `yaml:"adminIPs"`
-	// TrustedProxies 信任的反代 IP（仅精确 IP，经 ugin.WithTrustedProxies 接入 gin）：
-	// 空 = 只信 TCP 对端，防 X-Forwarded-For 伪造；部署在反代/SLB 之后时必须配置
-	TrustedProxies []string `yaml:"trustedProxies"`
 }
 
 // AdminIPAllowed 判断来源 IP 是否命中管理接口白名单（精确 IP 匹配，
@@ -121,9 +115,8 @@ func Load(configFile ...string) (*Config, error) {
 }
 
 // LoadConfig 加载配置文件，返回配置实例并登记为全局配置（Get 取用）。
-// 本层不做业务校验：连接类（redis/db/etcd/trustedProxies）由组件启动期
-// 校验兜底即失败，身份与业务参数缺项由消费点按各自语义兜住（adminIPs 空
-// = fail-closed 拒绝、cacheTtl=0 = 跳过缓存写）。
+// 本层不做业务校验：连接类（redis/db/etcd）由组件启动期校验兜底即失败，
+// 身份与业务参数缺项由消费点按各自语义兜住（adminIPs 空 = fail-closed 拒绝）。
 func LoadConfig(configFile ...string) (*Config, error) {
 	cfg, err := Load(configFile...)
 	if err != nil {

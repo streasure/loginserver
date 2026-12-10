@@ -74,15 +74,9 @@ db:
 
 # ACL 黑白名单/封禁角色：缓存版本号（gen）token 与管理接口配置
 acl:
-  cacheTtl: 5m          # 服务器列表 Redis 缓存 TTL
-
   # 管理接口来源 IP 白名单：一行一个精确 IP（只认 IP，不支持网段）。
   # HTTP 管理接口 + gRPC 管理类 RPC 共用；空 = 拒绝全部管理请求。
-  # 反代/SLB 之后需含反代地址或运维机真实 IP。
+  # 反代/SLB 之后 ClientIP 恒为反代地址（不信任 XFF），此处填反代地址。
   adminIPs:
     - "127.0.0.1"
     - "::1"
-
-  # 信任的反代 IP：一行一个精确 IP（防 X-Forwarded-For 伪造）。
-  # 直连部署保持空；部署在反代后面才填，如 "192.168.1.100"。
-  trustedProxies: []

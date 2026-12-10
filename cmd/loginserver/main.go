@@ -117,13 +117,13 @@ func main() {
 
 	// HTTP 业务组件；uload 自适应准入由 LoadComponent 随容器接入（边界全为 0 时惰性
 	// 不生效），gin 中间件经 WithPreMiddleware 显式挂载（util 解耦后不再隐式接线），
-	// 与 gRPC 拦截器共享同一状态机；
-	// TrustedProxies 防 X-Forwarded-For 伪造（默认只信 TCP 对端，反代后需配置）
+	// 与 gRPC 拦截器共享同一状态机
 	container.Add(internalcomponent.NewLoadComponent(conf.Load))
+	// 反代信任走 ugin 默认（不传 WithTrustedProxies = 只信 TCP 对端），
+	// X-Forwarded-For 伪造绕不过
 	container.Add(ugin.NewComponent(conf.ServiceKey, netutil.PortAddr(conf.Ports.HttpAddr),
 		ugin.WithAPM(false),
 		ugin.WithPreMiddleware(uload.Middleware()),
-		ugin.WithTrustedProxies(conf.Acl.TrustedProxies),
 	))
 
 	// pprof
@@ -161,7 +161,7 @@ func main() {
 // Redis/gRPC 注册）任一变更即整单拒绝：不登记、不 re-apply，保证 config.Get()
 // 永远等于运行现实（与 sgate handleConfigUpdate 的 fail-closed 同款），文件
 // 改回即自愈恢复；纯运营参数变更才登记新配置（请求期读取点 adminIPs、token
-// 有效期、缓存窗口、cacheTtl 换指针即时生效）+ re-apply（限速阈值）。
+// 有效期、校验缓存窗口换指针即时生效）+ re-apply（限速阈值）。
 // 比对基准取现役而非 reload 基线：拒绝一轮后基线已前移，回改文件时仍按
 // 「与运行现实的差异」正确放行。
 func onConfigSwap(_ *config.Config, new *config.Config) {
@@ -201,9 +201,6 @@ func restartRequired(old, new *config.Config) []string {
 	}
 	if !reflect.DeepEqual(old.Load, new.Load) {
 		changed = append(changed, "load")
-	}
-	if !reflect.DeepEqual(old.Acl.TrustedProxies, new.Acl.TrustedProxies) {
-		changed = append(changed, "acl.trustedProxies")
 	}
 	return changed
 }
