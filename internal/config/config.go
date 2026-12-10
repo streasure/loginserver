@@ -31,11 +31,6 @@ type Config struct {
 	Db     ugorm.Config `yaml:"db"`   // 业务库（白/黑名单、封禁角色、服务器列表），yaml 形态对齐 ugorm.Config
 	Acl    AclConfig    `yaml:"acl"`  // 黑白名单/封禁检测的缓存与管理接口配置
 
-	// ReloadInterval 配置热更新周期（uconfig/reload 定时整份重载），0 = 关闭。
-	// 运营参数（限速阈值 / token 有效期与校验缓存窗口 / adminIPs / cacheTtl）
-	// 即时生效；端口、身份、连接类等构造期定死字段的变更只告警需重启
-	ReloadInterval time.Duration `yaml:"reloadInterval" default:"30s"`
-
 	// ServiceKey 唯一服务键：{belong}/{serverType}:{zone}（udiscovery.JoinServiceID
 	// 约定，serverType 取 protocol enums）。gin 组件名、Redis 业务键前缀、etcd
 	// 注册/发现 ID 三处同值——全系统只此一个键，由 LoadConfig 派生、不进 yaml。

@@ -3,10 +3,6 @@ serverType: "LoginServer"
 zone: "default"
 serverId: "loginserver-1"
 
-# 配置热更新周期（定时整份重载，0=关闭）：运营参数（限速阈值 / token 有效期与
-# 校验缓存窗口 / adminIPs / cacheTtl）即时生效；端口、身份、连接类变更告警需重启
-reloadInterval: 30s
-
 ports:
   httpAddr: 10001
   grpcServiceAddr: 10002

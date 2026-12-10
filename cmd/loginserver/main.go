@@ -129,24 +129,21 @@ func main() {
 	// pprof
 	container.Add(upprof.NewUPprofComponent(netutil.PortAddr(conf.Ports.PprofPort)))
 
-	// 配置热更新（reloadInterval，0=关闭）：周期经 config.Load 整份重拉（与
-	// 启动同一入口，含 ServiceKey 派生），变化时 OnSwap 登记新配置 + 运营参数
-	// re-apply；端口/身份/连接类构造期定死，变更只告警需重启。组件 Order 最大
-	// （uconfig/reload 内设定）：最后启动、最先停循环
-	if conf.ReloadInterval > 0 {
-		reloader, err := reload.New(reload.Config[config.Config]{
-			Interval: conf.ReloadInterval,
-			Load: func() (*config.Config, error) {
-				return config.Load(*confFiles)
-			},
-			OnSwap: onConfigSwap,
-		})
-		if err != nil {
-			tlog.Error(context.TODO(), "create config reloader failed:%v", err)
-			return
-		}
-		container.Add(reloader)
+	// 配置热更新（周期由 uconfig/reload 写死 10s，无配置项）：周期经
+	// config.Load 整份重拉（与启动同一入口，含 ServiceKey 派生），变化时
+	// OnSwap 登记新配置 + 运营参数 re-apply；端口/身份/连接类构造期定死，
+	// 变更只告警需重启。组件 Order 最大（uconfig/reload 内设定）：最后启动、最先停循环
+	reloader, err := reload.New(reload.Config[config.Config]{
+		Load: func() (*config.Config, error) {
+			return config.Load(*confFiles)
+		},
+		OnSwap: onConfigSwap,
+	})
+	if err != nil {
+		tlog.Error(context.TODO(), "create config reloader failed:%v", err)
+		return
 	}
+	container.Add(reloader)
 
 	tlog.Info(context.TODO(), "loginserver starting belong:%s serverType:%s zone:%s serverId:%s httpAddr:%d grpcAddr:%d",
 		conf.Belong, conf.ServerType, conf.Zone, conf.ServerId, conf.Ports.HttpAddr, conf.Ports.GrpcServiceAddr)
@@ -201,9 +198,6 @@ func restartRequired(old, new *config.Config) []string {
 	}
 	if !reflect.DeepEqual(old.Acl.TrustedProxies, new.Acl.TrustedProxies) {
 		changed = append(changed, "acl.trustedProxies")
-	}
-	if old.ReloadInterval != new.ReloadInterval {
-		changed = append(changed, "reloadInterval")
 	}
 	return changed
 }

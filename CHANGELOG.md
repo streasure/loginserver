@@ -21,15 +21,14 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
-- 配置热更新（`uconfig/reload` 组件，`reloadInterval` 默认 `30s`、`0` 关闭）：
+- 配置热更新（`uconfig/reload` 组件，周期写死 10s、无配置项）：
   定时经 `config.Load`（新拆出的共用入口 = uconfig.Load + ServiceKey 派生，
   启动 `LoadConfig` 与热更同源）整份重载，变化时 `config.Set` 登记 +
   `httphandler.ApplyConfig` 调限速阈值；请求期读取点（adminIPs、token 有效期、
   校验缓存窗口、cacheTtl）换指针即时生效——`LoginService` 去掉 `cfg` 捕获字段
   改请求期读、校验缓存由 `sync.Once` 改为 ttl 快照比对（变更即重建，丢弃旧
   窗口仅回源 Redis）、`serversCacheTTL` 登记原子删除改直读 `config.Get()`。
-  端口/身份/连接类构造期定死，变更告警 `restart required`（须重启落地）；
-  压测配置置 `reloadInterval: 0`
+  端口/身份/连接类构造期定死，变更告警 `restart required`（须重启落地）
 - 配置获取收敛为全局单一口径：仓内构造全部去掉 `*config.Config` 参数
   （NewAclService/NewLoginService/NewLoginGrpcServer/AdminAuthUnaryInterceptor/
   RegisterSgateClients/NewEtcdComponent/NewRepo），构造内 `config.Get()`
