@@ -26,6 +26,9 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
   已把限速阈值改请求期读，注册退化为纯 map 登记——不读配置、不打日志，故
   随 import 完成即可，天然先于 ugin 组件 Init。main 只留一行 blank-import，
   组合根不再关心注册时机与顺序；路由表测试改只读断言（不再自行触发注册）
+- 适配 util `ulimit` 新 API：阈值由 `Config.Limit func() int` 字段改为
+  `New(cfg, limit)` 构造注入——配置结构体不再装函数（`Config` 回归纯数据），
+  超限状态码固定 429（`RejectStatus` 零消费方删除），限速行为不变
 - 热更 re-apply 通知链清除：限速阈值改请求期读（`ulimit.Config.Max` 静态
   字段改 `Limit func() int` 动态取值，`ApplyConfig`/`loginRateLimiter` 句柄
   删除——配置热换指针下次判定即生效）；`onConfigSwap`/`restartRequired`

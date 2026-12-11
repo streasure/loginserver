@@ -31,14 +31,13 @@ func init() {
 	registerSessionRoutes()
 }
 
-// newLoginLimiter 构造登录限速器：阈值经 Limit 函数请求期读 config.Get
+// newLoginLimiter 构造登录限速器：阈值经 New 注入的函数请求期读 config.Get
 // （配置热更换全局指针即生效，无需 re-apply 回调）。0 = 关闭（压测配置）。
 func newLoginLimiter() *ulimit.Limiter {
 	return ulimit.New(ulimit.Config{
 		Name:          "login",
-		Limit:         func() int { return config.Get().Limits.LoginRatePerIP },
 		Window:        loginRateWindow,
 		RejectCode:    errcode.CodeLoginRateLimited,
 		RejectMessage: "login rate limited",
-	})
+	}, func() int { return config.Get().Limits.LoginRatePerIP })
 }

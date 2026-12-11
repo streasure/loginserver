@@ -20,11 +20,10 @@ func TestLoginHandler_RateLimited(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	limiter := ulimit.New(ulimit.Config{
 		Name:          "login",
-		Limit:         func() int { return 1 },
 		Window:        loginRateWindow,
 		RejectCode:    errcode.CodeLoginRateLimited,
 		RejectMessage: "login rate limited",
-	})
+	}, func() int { return 1 })
 
 	engine := gin.New()
 	engine.POST("/api/v1/login", limiter.Guard(login))
