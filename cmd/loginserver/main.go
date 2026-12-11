@@ -4,8 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"reflect"
-	"strings"
 
 	internalcomponent "github.com/streasure/loginserver/internal/component"
 
@@ -17,7 +15,6 @@ import (
 	"github.com/streasure/util/component"
 	"github.com/streasure/util/netutil"
 	"github.com/streasure/util/tlog"
-	"github.com/streasure/util/uconfig/reload"
 	"github.com/streasure/util/udiscovery"
 	"github.com/streasure/util/ugin"
 	"github.com/streasure/util/ugorm"
@@ -126,21 +123,13 @@ func main() {
 	// pprof
 	container.Add(upprof.NewUPprofComponent(netutil.PortAddr(conf.Ports.PprofPort)))
 
-	// 配置热更新（周期由 uconfig/reload 写死 10s，无配置项）：周期经
-	// config.Load 整份重拉（与启动同一入口，含 ServiceKey 派生），变化时
-	// OnSwap 登记新配置 + 运营参数 re-apply；端口/身份/连接类构造期定死，
-	// 变更只告警需重启。组件 Order 最大（uconfig/reload 内设定）：最后启动、最先停循环
-	reloader, err := reload.New(reload.Config[config.Config]{
-		Load: func() (*config.Config, error) {
-			return config.Load(*confFiles)
-		},
-		OnSwap: onConfigSwap,
-	})
-	if err != nil {
-		tlog.Error(context.TODO(), "create config reloader failed:%v", err)
-		return
-	}
-	container.Add(reloader)
+	// 配置热更新（周期由 util uconfig/reload 写死 10s，无配置项）：加载口径、
+	// 冷字段整单拒绝、放行登记全部收口在 config.NewReloader；换后业务侧刷新
+	// （校验缓存窗口重建）经 onSwapped 回调。组件 Order 最大（util 内设定）：
+	// 最后启动（消费组件就绪后才开始换）、最先停循环
+	container.Add(config.NewReloader(*confFiles, func(*config.Config) {
+		service.GetLoginService().RefreshCache()
+	}))
 
 	tlog.Info(context.TODO(), "loginserver starting belong:%s serverType:%s zone:%s serverId:%s httpAddr:%d grpcAddr:%d",
 		conf.Belong, conf.ServerType, conf.Zone, conf.ServerId, conf.Ports.HttpAddr, conf.Ports.GrpcServiceAddr)
@@ -151,54 +140,4 @@ func main() {
 	}
 
 	tlog.Info(context.TODO(), "loginserver stopped")
-}
-
-// onConfigSwap 配置热更新回调（reloader OnSwap）：以现役 config.Get() 为
-// 基准比对——restartRequired 字段（端口/身份/连接类，构造期冻结给 gin/etcd/
-// Redis/gRPC 注册）任一变更即整单拒绝：不登记、不 re-apply，保证 config.Get()
-// 永远等于运行现实（与 sgate handleConfigUpdate 的 fail-closed 同款），文件
-// 改回即自愈恢复；纯运营参数变更才登记新配置（请求期读取点 adminIPs、token
-// 有效期即时生效）+ re-apply（限速阈值、校验缓存窗口重建）。
-// 比对基准取现役而非 reload 基线：拒绝一轮后基线已前移，回改文件时仍按
-// 「与运行现实的差异」正确放行。
-func onConfigSwap(_ *config.Config, new *config.Config) {
-	if changed := restartRequired(config.Get(), new); len(changed) > 0 {
-		tlog.Warn(context.TODO(), "config update rejected, restart required, changed:%s", strings.Join(changed, ","))
-		return
-	}
-	config.Set(new)
-	httphandler.ApplyConfig(new)
-	service.GetLoginService().RefreshCache()
-}
-
-// restartRequired 列出「构造期定死、换全局指针不生效」且发生变更的配置段：
-// 端口/身份/连接类/运行时参数，这些变更必须重启进程才落地。
-func restartRequired(old, new *config.Config) []string {
-	var changed []string
-	if old.Belong != new.Belong || old.ServerType != new.ServerType ||
-		old.Zone != new.Zone || old.ServerId != new.ServerId {
-		changed = append(changed, "identity(belong/serverType/zone/serverId)")
-	}
-	if old.ServiceKey != new.ServiceKey {
-		changed = append(changed, "serviceKey")
-	}
-	if old.Ports != new.Ports {
-		changed = append(changed, "ports")
-	}
-	if !reflect.DeepEqual(old.Redis, new.Redis) {
-		changed = append(changed, "redis")
-	}
-	if !reflect.DeepEqual(old.Db, new.Db) {
-		changed = append(changed, "db")
-	}
-	if !reflect.DeepEqual(old.Etcd, new.Etcd) {
-		changed = append(changed, "etcd")
-	}
-	if !reflect.DeepEqual(old.Perf, new.Perf) {
-		changed = append(changed, "perf")
-	}
-	if !reflect.DeepEqual(old.Load, new.Load) {
-		changed = append(changed, "load")
-	}
-	return changed
 }

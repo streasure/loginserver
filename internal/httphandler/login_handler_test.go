@@ -20,7 +20,7 @@ func TestLoginHandler_RateLimited(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	limiter := ulimit.New(ulimit.Config{
 		Name:          "login",
-		Max:           1,
+		Limit:         func() int { return 1 },
 		Window:        loginRateWindow,
 		RejectCode:    errcode.CodeLoginRateLimited,
 		RejectMessage: "login rate limited",

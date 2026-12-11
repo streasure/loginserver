@@ -21,6 +21,13 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 热更 re-apply 通知链清除：限速阈值改请求期读（`ulimit.Config.Max` 静态
+  字段改 `Limit func() int` 动态取值，`ApplyConfig`/`loginRateLimiter` 句柄
+  删除——配置热换指针下次判定即生效）；`onConfigSwap`/`restartRequired`
+  约 50 行配置域逻辑从 main 迁入 `config.NewReloader(file, onSwapped)`，
+  冷字段整单拒绝/先换后登登记收口 config 包，main 热更装配只剩一行，换后
+  业务侧刷新（校验缓存窗口重建）经 onSwapped 回调；三段拒绝/放行/自愈
+  测试随迁 config 包（`swap` 直调，另补回调断言）
 - gRPC 管理拦截器修复热更失效：`AdminAuthUnaryInterceptor` 不再在工厂期捕获
   `config.Get()` 指针，改请求期取用——此前 `adminIPs` 热更只对 HTTP `adminGuard`
   生效，gRPC 侧仍按旧配置判定（与 README「adminIPs 即时生效」不符）；

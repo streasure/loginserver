@@ -46,23 +46,26 @@ func TestRegisterRoutesRegistersAllRoutes(t *testing.T) {
 	}
 }
 
-// TestApplyConfigRetunesLoginLimiter 热更 re-apply：登记新配置后限速阈值即时
-// 调整（注册时 max=0 关闭 → ApplyConfig 后按新阈值放行/拒绝，SetMax 语义
-// 在 util/ulimit 单测）。依赖上例先完成注册（同文件顺序保证，RegisterRoutes
-// 仅可调用一次）。
-func TestApplyConfigRetunesLoginLimiter(t *testing.T) {
+// TestLoginLimiterFollowsConfigSwap 阈值请求期读：登记新配置（模拟热更 Set）
+// 后下一次判定即按新阈值放行/拒绝，无需 re-apply——动态 Limit 闭包接线的
+// 集成保证（ulimit 动态语义单测在 util/ulimit）。
+func TestLoginLimiterFollowsConfigSwap(t *testing.T) {
+	l := newLoginLimiter()
+
 	config.Set(&config.Config{Limits: config.LimitInfo{LoginRatePerIP: 2}})
-	ApplyConfig(config.Get())
+	defer config.Set(&config.Config{})
 	for i := 1; i <= 2; i++ {
-		if ok, _ := loginRateLimiter.Allow("7.7.7.7"); !ok {
+		if ok, _ := l.Allow("7.7.7.7"); !ok {
 			t.Fatalf("request %d within new limit must pass", i)
 		}
 	}
-	if ok, _ := loginRateLimiter.Allow("7.7.7.7"); ok {
+	if ok, _ := l.Allow("7.7.7.7"); ok {
 		t.Fatal("request 3 over new limit must be rejected")
 	}
 
-	// 复位关闭态，不污染后到用例
+	// 换回 0（关闭态）：立即一律放行
 	config.Set(&config.Config{})
-	ApplyConfig(config.Get())
+	if ok, _ := l.Allow("8.8.8.8"); !ok {
+		t.Fatal("zero rate must disable limiting immediately")
+	}
 }
