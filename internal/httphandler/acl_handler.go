@@ -23,7 +23,7 @@ const (
 	aclListMaxLimit     = 1000
 )
 
-// registerAclRoutes 注册 ACL 名单管理与服务器列表路由（RegisterRoutes 逐域触发）。
+// registerAclRoutes 注册 ACL 名单管理与服务器列表路由（routes.go 的 init 逐域触发）。
 // 管理路由统一在注册处包裹 adminGuard（来源 IP 白名单准入，fail-closed），
 // 与登录限速 Guard 同范式；servers 读缓存无需准入。
 func registerAclRoutes() {

@@ -21,6 +21,11 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- HTTP 路由注册改回包 `init`：`989e78a` 当年把 blank-import init 换成显式
+  `RegisterRoutes()`，是因为注册期要读 `config.Get()`；热更重构（`aecaf99`）
+  已把限速阈值改请求期读，注册退化为纯 map 登记——不读配置、不打日志，故
+  随 import 完成即可，天然先于 ugin 组件 Init。main 只留一行 blank-import，
+  组合根不再关心注册时机与顺序；路由表测试改只读断言（不再自行触发注册）
 - 热更 re-apply 通知链清除：限速阈值改请求期读（`ulimit.Config.Max` 静态
   字段改 `Limit func() int` 动态取值，`ApplyConfig`/`loginRateLimiter` 句柄
   删除——配置热换指针下次判定即生效）；`onConfigSwap`/`restartRequired`

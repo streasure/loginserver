@@ -9,7 +9,7 @@ import (
 
 	"github.com/streasure/loginserver/internal"
 	"github.com/streasure/loginserver/internal/config"
-	"github.com/streasure/loginserver/internal/httphandler"
+	_ "github.com/streasure/loginserver/internal/httphandler" // HTTP 路由随该包 init 注册
 	"github.com/streasure/loginserver/internal/service"
 
 	"github.com/streasure/util/component"
@@ -53,13 +53,11 @@ func main() {
 		return
 	}
 
-	// 服务实例装配 + HTTP 路由注册（须在 gin 组件启动前完成）：
-	// LoadConfig 已登记全局配置，仓内构造一律 config.Get() 取用、不收配置参数，
-	// httphandler 各域路由就近注册，业务经 service.GetAclService()/GetLoginService()
-	// 取用（service 单例为包级 var，无需装配）；Redis 数据访问经 rmodel.GetXXRepo()
-	// 包级单例直取（repo 纯逻辑无状态），不内嵌为各 service 字段
-	service.GetLoginService().RefreshCache() // 校验缓存按现役配置构建（热更放行时由 onConfigSwap 重建）
-	httphandler.RegisterRoutes()
+	// 装配期按现役配置构建 loginToken 校验缓存（热更放行时由 config.NewReloader
+	// 的 onSwapped 回调重建）。HTTP 路由随 httphandler 包 init 自动注册，组合根
+	// 不再关心注册时机。业务经 service.GetAclService()/GetLoginService() 取用、
+	// Redis 数据访问经 rmodel.GetXXRepo() 取用（包级单例直取，不内嵌为字段）
+	service.GetLoginService().RefreshCache()
 
 	// 创建容器
 	container := component.NewContainer()

@@ -17,7 +17,7 @@ const (
 	sessionListMaxLimit     = 500
 )
 
-// registerSessionRoutes 注册会话查询路由（RegisterRoutes 逐域触发）。
+// registerSessionRoutes 注册会话查询路由（routes.go 的 init 逐域触发）。
 // 会话查询同属运维/admin 面，注册处包裹 adminGuard（来源 IP 白名单准入）。
 func registerSessionRoutes() {
 	// 会话查询（运维/admin）

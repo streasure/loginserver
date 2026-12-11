@@ -8,13 +8,11 @@ import (
 	"github.com/streasure/util/ugin"
 )
 
-// TestRegisterRoutesRegistersAllRoutes 三域注册编排：分散到各 handler 文件的
-// registerXxxRoutes 触发后，路由表仍完整（防某域漏注册）且无重复键。
-// ugin.RegisterController 重复键 panic，本用例只可调用一次。
-func TestRegisterRoutesRegistersAllRoutes(t *testing.T) {
-	config.Set(&config.Config{})
-	RegisterRoutes()
-
+// TestRouteTableComplete 路由表完整性：路由随包 init 注册（见 routes.go），
+// 本用例只读断言——分散到各 handler 文件的 registerXxxRoutes 若漏注册一域，
+// 此处即报缺键。注册是进程级一次、重复键 ugin 会 panic，任何人不得再显式
+// 调用注册函数。
+func TestRouteTableComplete(t *testing.T) {
 	want := []string{
 		// login 域
 		"POST /api/v1/login",

@@ -15,7 +15,7 @@ import (
 	"github.com/streasure/util/ulimit"
 )
 
-// registerLoginRoutes 注册登录 / 版本 / token 校验路由（RegisterRoutes 逐域触发）。
+// registerLoginRoutes 注册登录 / 版本 / token 校验路由（routes.go 的 init 逐域触发）。
 // 登录路由包裹单 IP 限速守卫（超限 429，见 util/ulimit），先于 bind/ACL 执行，
 // handler 无需感知限速。
 func registerLoginRoutes(loginLimiter *ulimit.Limiter) {
