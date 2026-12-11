@@ -20,17 +20,16 @@ import (
 
 // LoginService 登录业务逻辑（loginToken 签发/校验 + 账号绑定）。
 // 配置请求期经 config.Get() 取用（热更新换指针即生效，不捕获字段）；
-// 包级单例直取（同 repo 层），跨包（HTTP handler）经 GetLoginService 取用，
-// 不向调用方逐字段注入。
+// 同包依赖（AclService 封禁检测）与存储层（rmodel）一律包级 var 直取，
+// 不内嵌为字段——本结构只留自身状态（回源合并、校验缓存）。跨包
+// （HTTP handler）经 GetLoginService 取用，不向调用方逐字段注入。
 type LoginService struct {
-	acl   *AclService // 封禁检测（IP 黑白名单 / 封禁角色）
 	sf    singleflight.Group
 	cache atomic.Pointer[timewindow.Cache[string, string]] // loginToken 进程内校验缓存；nil = 禁用（ttl 空/非法），校验回源 Redis。整体换新由 RefreshCache 执行（装配期与热更放行时各一次），请求期只读 Load
 }
 
-// loginService 登录服务单例：包级 var 直取（无构造、无登记）；ACL 依赖
-// 经同包 var 引用注入，Go 初始化顺序保证 aclService 先就位。
-var loginService = &LoginService{acl: aclService}
+// loginService 登录服务单例：包级 var 直取（无构造、无登记）。
+var loginService = &LoginService{}
 
 // GetLoginService 返回登录服务（HTTP handler 跨包取用，不经字段绑定）。
 func GetLoginService() *LoginService { return loginService }
@@ -98,7 +97,7 @@ func (s *LoginService) ValidateLoginToken(ctx context.Context, accountId, loginT
 	}
 	// token 有效仍检测封禁：封禁后已登录会话重校验即失效（不踢在线，重连即拦）；
 	// 检测故障 fail-closed，与登录路径一致
-	banned, err := s.acl.IsRoleBanned(ctx, accountId)
+	banned, err := aclService.IsRoleBanned(ctx, accountId)
 	if err != nil {
 		return false, err
 	}
@@ -116,7 +115,7 @@ func (s *LoginService) ValidateLoginToken(ctx context.Context, accountId, loginT
 // 均走本方法——封禁 IP 时踢失败的会话由周期重校验收口，无需等玩家重连。
 func (s *LoginService) ValidateLoginTokenWithIP(ctx context.Context, accountId, loginToken, clientIP string) (bool, error) {
 	if clientIP != "" {
-		if err := s.acl.CheckLoginIP(ctx, clientIP); err != nil {
+		if err := aclService.CheckLoginIP(ctx, clientIP); err != nil {
 			if errors.Is(err, errcode.ErrIPBlacklisted) {
 				tlog.Warn(ctx, "validate blocked, ip:%s blacklisted account:%s", clientIP, accountId)
 				return false, nil

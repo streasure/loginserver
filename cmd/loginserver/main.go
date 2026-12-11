@@ -87,8 +87,7 @@ func main() {
 	container.Add(service.GetAclService())
 
 	// gRPC 业务组件
-	rpcServer := service.NewLoginGrpcServer(service.GetLoginService())
-	container.Add(rpcServer)
+	container.Add(service.NewLoginGrpcServer())
 
 	// etcd
 	etcdComp, err := internalcomponent.NewEtcdComponent()

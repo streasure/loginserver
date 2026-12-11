@@ -12,22 +12,17 @@ import (
 )
 
 // LoginServer 实现 loginproto.LoginServiceServer 接口，处理所有登录相关 gRPC 请求。
-// 登录服务由组合根经 NewLoginServer 显式下发；Redis 会话索引经
-// rmodel.GetSessionRepo() 包级单例取用，不内嵌为字段。
+// 登录服务经同包 loginService 单例直取（与 httphandler 跨包走 GetLoginService
+// 相对）；Redis 会话索引经 rmodel.GetSessionRepo() 包级单例取用，不内嵌为字段。
 type LoginServer struct {
 	loginproto.UnimplementedLoginServiceServer
-	login *LoginService
-}
-
-func NewLoginServer(login *LoginService) *LoginServer {
-	return &LoginServer{login: login}
 }
 
 func (h *LoginServer) ValidateLoginToken(
 	ctx context.Context,
 	req *loginproto.ValidateLoginTokenReq,
 ) (*loginproto.ValidateLoginTokenAck, error) {
-	valid, err := h.login.ValidateLoginTokenWithIP(ctx, req.GetAccountId(), req.GetLoginToken(), req.GetClientIp())
+	valid, err := loginService.ValidateLoginTokenWithIP(ctx, req.GetAccountId(), req.GetLoginToken(), req.GetClientIp())
 	if err != nil {
 		tlog.Error(ctx, "grpc ValidateLoginToken failed accountId:%s err:%v", req.GetAccountId(), err)
 		return nil, status.Error(codes.Internal, "validate login token failed")
@@ -73,10 +68,10 @@ func (h *LoginServer) BatchValidateLoginTokens(
 	for i, item := range items {
 		ids[i] = item.GetAccountId()
 	}
-	h.login.PrefetchLoginTokens(ctx, ids)
+	loginService.PrefetchLoginTokens(ctx, ids)
 	for i, item := range items {
 		// 带 client_ip 的 item（sgate 新版）追加 IP 黑名单周期兜底；空 ip 行为不变
-		v, err := h.login.ValidateLoginTokenWithIP(ctx, item.GetAccountId(), item.GetLoginToken(), item.GetClientIp())
+		v, err := loginService.ValidateLoginTokenWithIP(ctx, item.GetAccountId(), item.GetLoginToken(), item.GetClientIp())
 		if err != nil {
 			tlog.Error(ctx, "grpc BatchValidateLoginTokens item failed accountId:%s err:%v", item.GetAccountId(), err)
 			v = false

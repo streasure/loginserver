@@ -22,8 +22,9 @@ type LoginGrpcServer struct {
 	server *ugrpc.Server
 }
 
-// NewLoginGrpcServer 构造 gRPC 服务组件（配置取全局登记实例）。
-func NewLoginGrpcServer(login *LoginService) *LoginGrpcServer {
+// NewLoginGrpcServer 构造 gRPC 服务组件（配置取全局登记实例，业务 handler
+// 经同包 loginService 单例直取，无需下发依赖）。
+func NewLoginGrpcServer() *LoginGrpcServer {
 	s := &LoginGrpcServer{}
 	cfg := config.Get()
 
@@ -54,7 +55,7 @@ func NewLoginGrpcServer(login *LoginService) *LoginGrpcServer {
 	)
 
 	// 注册业务 handler
-	loginproto.RegisterLoginServiceServer(s.server, NewLoginServer(login))
+	loginproto.RegisterLoginServiceServer(s.server, &LoginServer{})
 	s.server.SetServingStatus("loginserver.LoginService", true)
 
 	return s

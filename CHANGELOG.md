@@ -21,6 +21,12 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- `LoginService`/`LoginServer` 去服务互嵌字段：封禁检测（IP 黑名单/封禁角色）
+  与 gRPC handler 依赖改同包单例直取，与 `httphandler` 登录路径同款写法——
+  同包两个包级 var 互相持有不产生任何解耦（构造期接线的残留）；随之
+  `NewLoginServer` 构造删除、`NewLoginGrpcServer` 去参（main 少一层实参穿透，
+  少一行中间变量）；短路单测改给 ACL 单例快照装数（`t.Cleanup` 还原），
+  断言的即生产真实接线
 - HTTP 路由注册改回包 `init`：`989e78a` 当年把 blank-import init 换成显式
   `RegisterRoutes()`，是因为注册期要读 `config.Get()`；热更重构（`aecaf99`）
   已把限速阈值改请求期读，注册退化为纯 map 登记——不读配置、不打日志，故
@@ -56,8 +62,8 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
   与缓存窗口同步换新）；请求期只读 Load，不再持有配置值副本
 - service 单例去 atomic 登记：`defaultAcl`/`defaultLogin` 的
   `atomic.Pointer` 与 `NewAclService`/`NewLoginService` 构造登记删除，改
-  包级 var 直取（`var loginService = &LoginService{acl: aclService}`，Go
-  初始化顺序保证依赖先就位）——与 repo 层同款，运行期只读不写；`GetXxxService()`
+  包级 var 直取（`var loginService = &LoginService{}`，同包依赖同样直取、
+  不入字段），与 repo 层同款，运行期只读不写；`GetXxxService()`
   永不返回 nil（原「未装配返回 nil」失败态消失），main 装配与登记契约
   测试同步删除
 - repo 层按业务域拆分：单一 `Repo` + `NewRepo()` 组合根登记模式删除，改为
