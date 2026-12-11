@@ -22,10 +22,10 @@ var openMethods = map[string]struct{}{
 
 // AdminAuthUnaryInterceptor 管理类 RPC 准入拦截器：非开放方法的对端 IP 必须命中
 // 配置 acl.adminIPs 白名单（精确 IP 或 CIDR 网段）。无对端信息/白名单为空/未命中
-// 一律拒绝（fail-closed）。配置请求期经 config.Get() 取用（热更换指针即生效）；
+// 一律拒绝（fail-closed）。配置请求期经 config.Get() 取用（热更换指针即生效，
+// 不得在工厂期捕获 cfg——那会让热更后的 adminIPs 对 gRPC 侧失效）；
 // 经 ugrpc.WithGrpcOptions(grpc.ChainUnaryInterceptor(...)) 注入，不改 util。
 func AdminAuthUnaryInterceptor() grpc.UnaryServerInterceptor {
-	cfg := config.Get()
 	return func(
 		ctx context.Context,
 		req any,
@@ -36,7 +36,7 @@ func AdminAuthUnaryInterceptor() grpc.UnaryServerInterceptor {
 			return handler(ctx, req)
 		}
 		ip, ok := peerIP(ctx)
-		if !ok || !cfg.Acl.AdminIPAllowed(ip) {
+		if !ok || !config.Get().Acl.AdminIPAllowed(ip) {
 			return nil, status.Error(codes.PermissionDenied, "source ip not allowed")
 		}
 		return handler(ctx, req)

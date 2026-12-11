@@ -21,6 +21,10 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- gRPC 管理拦截器修复热更失效：`AdminAuthUnaryInterceptor` 不再在工厂期捕获
+  `config.Get()` 指针，改请求期取用——此前 `adminIPs` 热更只对 HTTP `adminGuard`
+  生效，gRPC 侧仍按旧配置判定（与 README「adminIPs 即时生效」不符）；
+  补配置换指针后的判定用例
 - `acl.adminIPs` 支持 CIDR 网段：白名单条目由「仅精确 IP」扩为「精确 IP 或
   CIDR 网段」（`netip.ParsePrefix`，主机位自动归一；如 `192.168.1.0/24` 命中
   段内全部来源）——`AclConfig.AdminIPAllowed` 一处匹配，HTTP `adminGuard`

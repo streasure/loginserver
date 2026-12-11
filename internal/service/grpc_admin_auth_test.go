@@ -71,3 +71,22 @@ func TestAdminAuthEmptyAllowlistFailClosed(t *testing.T) {
 		t.Error("empty allowlist must reject loopback peer")
 	}
 }
+
+// TestAdminAuthSeesConfigSwap 拦截器构造后配置热更换指针（config.Set），
+// 判定须按新配置执行——工厂期捕获 cfg 会让热更后的 adminIPs 对 gRPC 侧失效
+// （README 承诺 adminIPs 即时生效）。
+func TestAdminAuthSeesConfigSwap(t *testing.T) {
+	intercept := newTestAdminIntercept([]string{"127.0.0.1"})
+
+	handler := func(ctx context.Context, req any) (any, error) { return "ok", nil }
+	info := &grpc.UnaryServerInfo{FullMethod: "/loginserver.LoginService/AddBlacklistIP"}
+
+	// 热更放行：白名单改为另一网段 → 原放行对端变拒绝、新网段对端变放行
+	config.Set(&config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.0/8"}}})
+	if _, err := intercept(peerCtx("127.0.0.1"), nil, info, handler); err == nil {
+		t.Error("peer dropped from swapped-in allowlist must be rejected")
+	}
+	if _, err := intercept(peerCtx("10.1.2.3"), nil, info, handler); err != nil {
+		t.Errorf("peer inside swapped-in cidr must pass: %v", err)
+	}
+}
