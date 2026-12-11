@@ -21,6 +21,12 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- service 单例去 atomic 登记：`defaultAcl`/`defaultLogin` 的
+  `atomic.Pointer` 与 `NewAclService`/`NewLoginService` 构造登记删除，改
+  包级 var 直取（`var loginService = &LoginService{acl: aclService}`，Go
+  初始化顺序保证依赖先就位）——与 repo 层同款，运行期只读不写；`GetXxxService()`
+  永不返回 nil（原「未装配返回 nil」失败态消失），main 装配与登记契约
+  测试同步删除
 - repo 层按业务域拆分：单一 `Repo` + `NewRepo()` 组合根登记模式删除，改为
   `AccountRepo`/`LoginTokenRepo`/`ServersRepo`/`SessionRepo` 四个无状态
   repo 类型——包级 var 单例 + `GetXXRepo()` 供 service/httphandler 请求期

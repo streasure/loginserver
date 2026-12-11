@@ -73,21 +73,12 @@ type AclService struct {
 	sf   singleflight.Group      // servers 回源合并
 }
 
-// defaultAcl 组合根装配的 ACL 服务实例（NewAclService 构造时自动登记）。
-// HTTP handler 经 GetAclService 跨包取用，不经字段绑定。
-var defaultAcl atomic.Pointer[AclService]
+// aclService ACL 服务单例：包级 var 直取（无构造、无登记）。快照加载在
+// 组件 Start（两阶段容器保证此时 MySQL 已建连），失败即失败启动。
+var aclService = &AclService{}
 
-// GetAclService 返回组合根装配的 ACL 服务（未装配返回 nil）。
-func GetAclService() *AclService { return defaultAcl.Load() }
-
-// NewAclService 构造 ACL 服务（配置请求期经 config.Get() 取用）。
-// 快照加载在组件 Start（两阶段容器保证此时 MySQL 已建连），失败即失败启动。
-// 构造即登记为默认实例（GetAclService 取用）。
-func NewAclService() *AclService {
-	s := &AclService{}
-	defaultAcl.Store(s)
-	return s
-}
+// GetAclService 返回 ACL 服务（HTTP handler 跨包取用，不经字段绑定）。
+func GetAclService() *AclService { return aclService }
 
 func (s *AclService) Name() string { return "acl service" }
 

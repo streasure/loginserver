@@ -59,10 +59,8 @@ func main() {
 	// 服务实例装配 + HTTP 路由注册（须在 gin 组件启动前完成）：
 	// LoadConfig 已登记全局配置，仓内构造一律 config.Get() 取用、不收配置参数，
 	// httphandler 各域路由就近注册，业务经 service.GetAclService()/GetLoginService()
-	// 取用，main 不接触 ugin；Redis 数据访问经 rmodel.GetXXRepo() 包级单例直取
-	// （repo 纯逻辑无状态，无需装配），不内嵌为各 service 字段
-	aclSvc := service.NewAclService()
-	loginSvc := service.NewLoginService(aclSvc)
+	// 取用（service 单例为包级 var，无需装配）；Redis 数据访问经 rmodel.GetXXRepo()
+	// 包级单例直取（repo 纯逻辑无状态），不内嵌为各 service 字段
 	httphandler.RegisterRoutes()
 
 	// 创建容器
@@ -89,11 +87,11 @@ func main() {
 
 	// ACL 服务：Start 阶段全量加载黑白名单/封禁角色快照（失败即失败启动），
 	// 写路径即时应用增量到本地快照；快照依赖 MySQL，两阶段容器保证此时
-	// gorm/redis 已 Init 建连，无需排序依赖
-	container.Add(aclSvc)
+	// gorm/redis 已 Init 建连，无需排序依赖（实例为 service 包级单例，直取）
+	container.Add(service.GetAclService())
 
 	// gRPC 业务组件
-	rpcServer := service.NewLoginGrpcServer(loginSvc)
+	rpcServer := service.NewLoginGrpcServer(service.GetLoginService())
 	container.Add(rpcServer)
 
 	// etcd

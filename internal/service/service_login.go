@@ -19,9 +19,9 @@ import (
 )
 
 // LoginService 登录业务逻辑（loginToken 签发/校验 + 账号绑定）。
-// 配置请求期经 config.Get() 取用（热更新换指针即生效，不捕获字段），ACL 依赖
-// 由组合根显式下发（NewLoginService）；构造即登记默认实例，跨包（HTTP handler）
-// 经 GetLoginService 取用，不向调用方逐字段注入。
+// 配置请求期经 config.Get() 取用（热更新换指针即生效，不捕获字段）；
+// 包级单例直取（同 repo 层），跨包（HTTP handler）经 GetLoginService 取用，
+// 不向调用方逐字段注入。
 type LoginService struct {
 	acl   *AclService // 封禁检测（IP 黑白名单 / 封禁角色）
 	sf    singleflight.Group
@@ -35,22 +35,12 @@ type cacheEntry struct {
 	cache *timewindow.Cache[string, string]
 }
 
-// defaultLogin 组合根装配的登录服务实例（NewLoginService 构造时自动登记）。
-// HTTP handler 经 GetLoginService 跨包取用，不经字段绑定。
-var defaultLogin atomic.Pointer[LoginService]
+// loginService 登录服务单例：包级 var 直取（无构造、无登记）；ACL 依赖
+// 经同包 var 引用注入，Go 初始化顺序保证 aclService 先就位。
+var loginService = &LoginService{acl: aclService}
 
-// GetLoginService 返回组合根装配的登录服务（未装配返回 nil）。
-func GetLoginService() *LoginService { return defaultLogin.Load() }
-
-// NewLoginService 构造登录服务（配置请求期经 config.Get() 取用，ACL 服务由
-// 组合根显式下发）。构造即登记为默认实例（GetLoginService 取用）。
-func NewLoginService(acl *AclService) *LoginService {
-	s := &LoginService{
-		acl: acl,
-	}
-	defaultLogin.Store(s)
-	return s
-}
+// GetLoginService 返回登录服务（HTTP handler 跨包取用，不经字段绑定）。
+func GetLoginService() *LoginService { return loginService }
 
 // currentCache 返回当前配置对应的校验缓存（可能 nil = 禁用）。请求期读
 // config.Get：ttl 变化（热更新）时整体重建并丢弃旧窗口数据——缓存只是
