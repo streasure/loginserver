@@ -61,6 +61,7 @@ func main() {
 	// httphandler 各域路由就近注册，业务经 service.GetAclService()/GetLoginService()
 	// 取用（service 单例为包级 var，无需装配）；Redis 数据访问经 rmodel.GetXXRepo()
 	// 包级单例直取（repo 纯逻辑无状态），不内嵌为各 service 字段
+	service.GetLoginService().RefreshCache() // 校验缓存按现役配置构建（热更放行时由 onConfigSwap 重建）
 	httphandler.RegisterRoutes()
 
 	// 创建容器
@@ -157,7 +158,7 @@ func main() {
 // Redis/gRPC 注册）任一变更即整单拒绝：不登记、不 re-apply，保证 config.Get()
 // 永远等于运行现实（与 sgate handleConfigUpdate 的 fail-closed 同款），文件
 // 改回即自愈恢复；纯运营参数变更才登记新配置（请求期读取点 adminIPs、token
-// 有效期、校验缓存窗口换指针即时生效）+ re-apply（限速阈值）。
+// 有效期即时生效）+ re-apply（限速阈值、校验缓存窗口重建）。
 // 比对基准取现役而非 reload 基线：拒绝一轮后基线已前移，回改文件时仍按
 // 「与运行现实的差异」正确放行。
 func onConfigSwap(_ *config.Config, new *config.Config) {
@@ -167,6 +168,7 @@ func onConfigSwap(_ *config.Config, new *config.Config) {
 	}
 	config.Set(new)
 	httphandler.ApplyConfig(new)
+	service.GetLoginService().RefreshCache()
 }
 
 // restartRequired 列出「构造期定死、换全局指针不生效」且发生变更的配置段：

@@ -25,14 +25,7 @@ import (
 type LoginService struct {
 	acl   *AclService // 封禁检测（IP 黑白名单 / 封禁角色）
 	sf    singleflight.Group
-	cache atomic.Pointer[cacheEntry] // loginToken 进程内缓存快照（ttl 变化整体重建），nil = 未初始化
-}
-
-// cacheEntry 校验缓存的配置快照：ttl 为配置原值（比对热更新），cache 为
-// 对应窗口实例（nil = ttl 空/非法，禁用缓存）。
-type cacheEntry struct {
-	ttl   string
-	cache *timewindow.Cache[string, string]
+	cache atomic.Pointer[timewindow.Cache[string, string]] // loginToken 进程内校验缓存；nil = 禁用（ttl 空/非法），校验回源 Redis。整体换新由 RefreshCache 执行（装配期与热更放行时各一次），请求期只读 Load
 }
 
 // loginService 登录服务单例：包级 var 直取（无构造、无登记）；ACL 依赖
@@ -42,45 +35,43 @@ var loginService = &LoginService{acl: aclService}
 // GetLoginService 返回登录服务（HTTP handler 跨包取用，不经字段绑定）。
 func GetLoginService() *LoginService { return loginService }
 
-// currentCache 返回当前配置对应的校验缓存（可能 nil = 禁用）。请求期读
-// config.Get：ttl 变化（热更新）时整体重建并丢弃旧窗口数据——缓存只是
-// 性能层，丢弃仅回源 Redis，不影响正确性；同一取值只解析告警一次
-// （快照比对命中即走快路径）。
-func (s *LoginService) currentCache() *timewindow.Cache[string, string] {
+// RefreshCache 按当前配置重建 loginToken 校验缓存（装配期与配置热更放行时
+// 各调一次）。ttl 空/非法即禁用缓存并告警；重建为整体换指针，旧窗口数据
+// 随之丢弃——缓存只是性能层，丢弃仅回源 Redis，不影响正确性。
+// 不做请求期比对：ValidateTokenCacheTtl 属热放行字段，onConfigSwap 登记新
+// 配置后随即重建，config.Get() 与缓存窗口始终同步换新。
+func (s *LoginService) RefreshCache() {
 	ttl := config.Get().Limits.ValidateTokenCacheTtl
-	if e := s.cache.Load(); e != nil && e.ttl == ttl {
-		return e.cache
+	if ttl == "" {
+		s.cache.Store(nil)
+		return
 	}
-	e := &cacheEntry{ttl: ttl}
-	if ttl != "" {
-		d, err := time.ParseDuration(ttl)
-		if err == nil && d <= 0 {
-			err = errors.New("ttl must be positive")
-		}
-		if err != nil {
-			tlog.Warn(context.TODO(), "invalid ValidateTokenCacheTtl:%s, cache disabled err:%v", ttl, err)
-		} else {
-			e.cache = timewindow.New[string, string](d)
-		}
+	d, err := time.ParseDuration(ttl)
+	if err == nil && d <= 0 {
+		err = errors.New("ttl must be positive")
 	}
-	s.cache.Store(e)
-	return e.cache
+	if err != nil {
+		tlog.Warn(context.TODO(), "invalid ValidateTokenCacheTtl:%s, cache disabled err:%v", ttl, err)
+		s.cache.Store(nil)
+		return
+	}
+	s.cache.Store(timewindow.New[string, string](d))
 }
 
 // cachedToken 读进程内缓存；ok=false 表示未命中或缓存禁用，调用方应回源 Redis。
 // 未命中不代表账号无 token，只是本窗口内还没查过。
 func (s *LoginService) cachedToken(accountId string) (string, bool) {
-	cache := s.currentCache()
-	if cache == nil {
+	c := s.cache.Load()
+	if c == nil {
 		return "", false
 	}
-	return cache.Get(accountId)
+	return c.Get(accountId)
 }
 
 // setCachedToken 写进程内缓存；缓存禁用时为空操作
 func (s *LoginService) setCachedToken(accountId, token string) {
-	if cache := s.currentCache(); cache != nil {
-		cache.Set(accountId, token)
+	if c := s.cache.Load(); c != nil {
+		c.Set(accountId, token)
 	}
 }
 
@@ -176,7 +167,7 @@ func (s *LoginService) tokenValid(ctx context.Context, accountId, loginToken str
 // 已命中缓存的条目跳过；MGET 合并一次往返，失败仅告警（调用方逐条回源路径兜底）。
 func (s *LoginService) PrefetchLoginTokens(ctx context.Context, accountIds []string) {
 	// 缓存禁用时预取无处可存（后续校验仍逐条回源），跳过以免每批多一次无用 MGET
-	if s.currentCache() == nil {
+	if s.cache.Load() == nil {
 		return
 	}
 	var missing []string

@@ -21,6 +21,11 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- token 校验缓存去 config ttl 副本：`cacheEntry{ttl, cache}` 请求期比对重建
+  删除，`cache` 改直接 `atomic.Pointer[timewindow.Cache]`（nil = 禁用），重建
+  收敛到 `RefreshCache()`——装配期调一次、`onConfigSwap` 放行后调一次
+  （`ValidateTokenCacheTtl` 属热放行字段，登记新配置随即重建，config.Get()
+  与缓存窗口同步换新）；请求期只读 Load，不再持有配置值副本
 - service 单例去 atomic 登记：`defaultAcl`/`defaultLogin` 的
   `atomic.Pointer` 与 `NewAclService`/`NewLoginService` 构造登记删除，改
   包级 var 直取（`var loginService = &LoginService{acl: aclService}`，Go
