@@ -38,8 +38,8 @@ func GetLoginService() *LoginService { return loginService }
 // RefreshCache 按当前配置重建 loginToken 校验缓存（装配期与配置热更放行时
 // 各调一次）。ttl 空/非法即禁用缓存并告警；重建为整体换指针，旧窗口数据
 // 随之丢弃——缓存只是性能层，丢弃仅回源 Redis，不影响正确性。
-// 不做请求期比对：ValidateTokenCacheTtl 属热放行字段，onConfigSwap 登记新
-// 配置后随即重建，config.Get() 与缓存窗口始终同步换新。
+// 不做请求期比对：ValidateTokenCacheTtl 属热放行字段，config.NewReloader
+// 放行登记后经 onSwapped 回调随即重建，config.Get() 与缓存窗口始终同步换新。
 func (s *LoginService) RefreshCache() {
 	ttl := config.Get().Limits.ValidateTokenCacheTtl
 	if ttl == "" {
