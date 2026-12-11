@@ -40,7 +40,7 @@ func registerAclRoutes() {
 	ugin.RegisterController("/api/v1/servers", &ugin.HttpMapping{Method: http.MethodGet, Controller: listServers})
 }
 
-// checkAdminIP 校验管理接口来源 IP 白名单（acl.adminIPs，仅精确 IP），
+// checkAdminIP 校验管理接口来源 IP 白名单（acl.adminIPs，精确 IP 或 CIDR 网段），
 // 未命中写 403 并返回 false。来源取 c.ClientIP()（gin 固定只信 TCP 对端），
 // X-Forwarded-For 伪造绕不过；白名单为空一律拒绝（fail-closed）。
 func checkAdminIP(c *gin.Context) bool {

@@ -54,7 +54,7 @@ func TestCheckAdminIPFailClosed(t *testing.T) {
 		t.Error("spoofed X-Forwarded-For must not bypass allowlist")
 	}
 
-	// 仅精确 IP：同网段非精确来源不放行（CIDR 不再是合法条目）
+	// 精确条目只认精确值：同网段非精确来源不放行（网段须显式写 CIDR 条目）
 	config.Set(&config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.1"}}})
 	if !checkAdminIP(newCtx("10.0.0.1:5678", "")) {
 		t.Error("exact allowlisted ip must pass")
@@ -63,10 +63,13 @@ func TestCheckAdminIPFailClosed(t *testing.T) {
 		t.Error("same-subnet but non-exact source must be rejected")
 	}
 
-	// 网段串本身也不再是合法白名单条目（解析失败 = 不命中任何来源）
+	// CIDR 网段条目：网段内来源放行、网段外拒绝
 	config.Set(&config.Config{Acl: config.AclConfig{AdminIPs: []string{"10.0.0.0/8"}}})
-	if checkAdminIP(newCtx("10.20.30.40:5678", "")) {
-		t.Error("cidr entry must not match any source")
+	if !checkAdminIP(newCtx("10.20.30.40:5678", "")) {
+		t.Error("source inside cidr range must pass")
+	}
+	if checkAdminIP(newCtx("11.0.0.1:5678", "")) {
+		t.Error("source outside cidr range must be rejected")
 	}
 }
 

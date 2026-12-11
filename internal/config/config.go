@@ -63,22 +63,30 @@ type LimitInfo struct {
 // AclConfig ACL（黑白名单/封禁角色）与管理接口准入配置。
 // 白/黑名单/封禁角色走进程内全量快照（启动加载 + 写路径即时应用，无 Redis 依赖）。
 type AclConfig struct {
-	// AdminIPs 管理接口来源 IP 白名单（HTTP 管理接口与 gRPC 管理类 RPC 共用，
-	// 仅精确 IP，不支持网段）：仅对端地址命中白名单才放行，空 = 拒绝全部
-	// （fail-closed）。来源经 c.ClientIP()（gin，固定只信 TCP 对端）取真实
-	// 对端，X-Forwarded-For 伪造绕不过。
+	// AdminIPs 管理接口来源 IP 白名单（HTTP 管理接口与 gRPC 管理类 RPC 共用）：
+	// 条目支持精确 IP 或 CIDR 网段（如 "192.168.1.0/24"，主机位自动归一），
+	// 仅来源命中条目才放行，空 = 拒绝全部（fail-closed）。来源经 c.ClientIP()
+	// （gin，固定只信 TCP 对端）取真实对端，X-Forwarded-For 伪造绕不过。
 	AdminIPs []string `yaml:"adminIPs"`
 }
 
-// AdminIPAllowed 判断来源 IP 是否命中管理接口白名单（精确 IP 匹配，
-// IPv4-mapped IPv6 先 Unmap 归一）。白名单为空一律 false（fail-closed）。
+// AdminIPAllowed 判断来源 IP 是否命中管理接口白名单：条目为精确 IP 或 CIDR
+// 网段（前缀主机位自动归一，"192.168.1.1/24" 等价 "192.168.1.0/24"）；
+// IPv4-mapped IPv6 先 Unmap 归一。非法条目解析失败不命中（fail-closed），
+// 白名单为空一律 false（fail-closed）。
 func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 	if len(a.AdminIPs) == 0 || !ip.IsValid() {
 		return false
 	}
 	ip = ip.Unmap()
 	for _, entry := range a.AdminIPs {
-		if addr, err := netip.ParseAddr(entry); err == nil && addr.Unmap() == ip {
+		if addr, err := netip.ParseAddr(entry); err == nil {
+			if addr.Unmap() == ip {
+				return true
+			}
+			continue
+		}
+		if p, err := netip.ParsePrefix(entry); err == nil && p.Contains(ip) {
 			return true
 		}
 	}

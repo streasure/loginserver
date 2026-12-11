@@ -21,8 +21,8 @@ var openMethods = map[string]struct{}{
 }
 
 // AdminAuthUnaryInterceptor 管理类 RPC 准入拦截器：非开放方法的对端 IP 必须命中
-// 配置 acl.adminIPs 白名单（仅精确 IP）。无对端信息/白名单为空/未命中
-// 一律拒绝（fail-closed）。配置取全局登记实例（返回拦截器闭包）；
+// 配置 acl.adminIPs 白名单（精确 IP 或 CIDR 网段）。无对端信息/白名单为空/未命中
+// 一律拒绝（fail-closed）。配置请求期经 config.Get() 取用（热更换指针即生效）；
 // 经 ugrpc.WithGrpcOptions(grpc.ChainUnaryInterceptor(...)) 注入，不改 util。
 func AdminAuthUnaryInterceptor() grpc.UnaryServerInterceptor {
 	cfg := config.Get()

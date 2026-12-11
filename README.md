@@ -41,7 +41,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 | `etcd.endpoints` / `etcd.servicePrefix` | 非空 | 注册与发现 |
 | `db.configs.<名>.host` / `dbname` / `uid` | 非空（至少一个实例） | 业务库；池参数 `maxIdleConns`/`maxOpenConns`/`maxIdleSeconds`/`maxLifeSeconds` 非负 |
 | `limits.loginTokenExpireSeconds` | >0（默认 `86400`） | loginToken 有效期（秒） |
-| `acl.adminIPs` | 非空（至少 1 条合法纯 IP） | 管理接口来源 IP 白名单（HTTP 管理接口 + gRPC 管理类 RPC 共用，仅精确 IP 不支持网段），空 = 拒绝全部 |
+| `acl.adminIPs` | 非空（至少 1 条合法条目） | 管理接口来源 IP 白名单（HTTP 管理接口 + gRPC 管理类 RPC 共用；条目为精确 IP 或 CIDR 网段，如 `192.168.1.0/24`），空 = 拒绝全部 |
 
 **可选项与默认值**（未配置即用默认，完整形态见 `config/loginserver.yaml` 行内注释）：
 
@@ -157,12 +157,13 @@ token 不匹配直接返回 `valid=false`。
 ### 管理接口（HTTP）
 
 管理接口（ACL 增删查、会话列表，服务器列表除外）按**来源 IP 白名单**准入：对端地址须命中
-配置 `acl.adminIPs`（仅精确 IP），未命中返回 403 + `code=1006`（source ip not allowed）。
+配置 `acl.adminIPs`（条目为精确 IP 或 CIDR 网段，如 `192.168.1.0/24`），未命中返回 403 +
+`code=1006`（source ip not allowed）。
 判定取 `ClientIP()`（固定只信 TCP 对端，`X-Forwarded-For` 伪造绕不过）；
 白名单为空一律拒绝（fail-closed）。增删直接写 MySQL 并同步应用本地快照。
 
 反代/SLB 后部署时 ClientIP 恒为反代地址（不信任 XFF）：白名单直接写反代 IP
-（或在反代层做来源管控）。gRPC 侧管理类 RPC（当前 proto 未暴露，拦截器为未来
+或其所在网段（或在反代层做来源管控）。gRPC 侧管理类 RPC（当前 proto 未暴露，拦截器为未来
 新增 RPC 的默认护栏）同样按对端 IP 走 `acl.adminIPs`，`ValidateLoginToken`/
 `BatchValidateLoginTokens`/Health 在免准入白名单内，不受影响。
 
