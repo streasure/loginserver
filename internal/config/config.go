@@ -2,10 +2,13 @@ package config
 
 import (
 	"net/netip"
+	"sync"
 	"sync/atomic"
 
 	"github.com/streasure/protocol/enums"
+	"github.com/streasure/util/component"
 	"github.com/streasure/util/uconfig"
+	"github.com/streasure/util/uconfig/reload"
 	"github.com/streasure/util/udiscovery"
 	"github.com/streasure/util/uetcd"
 	"github.com/streasure/util/ugorm"
@@ -30,11 +33,11 @@ type Config struct {
 	Db     ugorm.Config `yaml:"db"`   // 业务库（白/黑名单、封禁角色、服务器列表），yaml 形态对齐 ugorm.Config
 	Acl    AclConfig    `yaml:"acl"`  // 黑白名单/封禁检测的缓存与管理接口配置
 
-	// ServiceKey 唯一服务键：{belong}/{serverType}:{zone}（udiscovery.JoinServiceID
-	// 约定，serverType 取 protocol enums）。gin 组件名、Redis 业务键前缀、etcd
-	// 注册/发现 ID 三处同值——全系统只此一个键，由 LoadConfig 派生、不进 yaml。
-	// 形态被 etcd 坐标约定锁定（拨号方按 enums 拼键），不可改回 yaml 自由串
-	ServiceKey string
+}
+
+// ServiceKey 按当前身份计算统一服务键，不在配置快照中存储派生字段。
+func (c *Config) ServiceKey() string {
+	return udiscovery.JoinServiceID(c.Belong, enums.ServerType_SERVER_TYPE_LOGINSERVER, c.Zone)
 }
 
 // Uetcd 返回 etcd 连接配置（注册与发现组件共用；LeaseTTL 属注册配置，不在此转换）。
@@ -93,9 +96,10 @@ func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 	return false
 }
 
-// defaultConfig 组合根加载的全局配置：LoadConfig 加载即登记，仓内消费点
-// 一律经 Get 跨包取用（构造函数不收 *config.Config 参数），未登记返回 nil。
+// defaultConfig 保存启动时加载或热更放行的配置，供消费方经 Get 取用。
 var defaultConfig atomic.Pointer[Config]
+var reloaderMu sync.Mutex
+var reloader *reload.Reloader[Config]
 
 // Get 返回已登记的全局配置。LoadConfig 未调用即 panic（fail-fast）——
 // 装配顺序错误在首个取用点立即暴露，而不是留一个 nil 解引用在深处。
@@ -107,8 +111,7 @@ func Get() *Config {
 	return cfg
 }
 
-// Set 登记全局配置（LoadConfig 加载后自动调用；测试可直接登记）。
-// 运行期不得改写——配置在装配期定死，无热更新语义。
+// Set 发布全局配置，由启动加载和热更调用。发布后不得修改配置实例。
 func Set(cfg *Config) { defaultConfig.Store(cfg) }
 
 // Load 加载配置文件并派生字段（ServiceKey 等，不进 yaml），不登记全局。
@@ -118,18 +121,28 @@ func Load(configFile ...string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.ServiceKey = udiscovery.JoinServiceID(cfg.Belong, enums.ServerType_SERVER_TYPE_LOGINSERVER, cfg.Zone)
 	return cfg, nil
 }
 
 // LoadConfig 加载配置文件，返回配置实例并登记为全局配置（Get 取用）。
 // 本层不做业务校验：连接类（redis/db/etcd）由组件启动期校验兜底即失败，
 // 身份与业务参数缺项由消费点按各自语义兜住（adminIPs 空 = fail-closed 拒绝）。
-func LoadConfig(configFile ...string) (*Config, error) {
+func LoadConfig(container *component.Container, configFile ...string) (*Config, error) {
 	cfg, err := Load(configFile...)
 	if err != nil {
 		return nil, err
 	}
 	Set(cfg)
+	reloaderMu.Lock()
+	if reloader != nil {
+		reloader.Destroy()
+	}
+	file := ""
+	if len(configFile) > 0 {
+		file = configFile[0]
+	}
+	reloader = newReloader(file)
+	container.Add(reloader)
+	reloaderMu.Unlock()
 	return cfg, nil
 }

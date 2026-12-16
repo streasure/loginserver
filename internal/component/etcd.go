@@ -17,7 +17,7 @@ func NewEtcdComponent() (*uetcd.Component, error) {
 		return nil, fmt.Errorf("etcd endpoints is empty")
 	}
 
-	serviceKey := cfg.ServiceKey
+	serviceKey := cfg.ServiceKey()
 	advertiseAddr := netutil.LocalIP() + netutil.PortAddr(cfg.Ports.GrpcServiceAddr)
 
 	comp := uetcd.New(uetcd.ComponentConfig{

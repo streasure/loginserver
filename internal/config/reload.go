@@ -9,15 +9,13 @@ import (
 	"github.com/streasure/util/uconfig/reload"
 )
 
-// NewReloader 构造配置热更组件：每轮经 Load（与启动同一入口，含 ServiceKey
-// 派生）整份重拉，内容变化时先比对冷字段——restartRequired 清单任一变更
-// 整单拒绝（不登记，config.Get() 恒等于运行现实），放行即 Set 登记（先换
-// 后登）并回调 onSwapped（业务侧换后刷新，可 nil）。重载周期由 util
+// newReloader 构造配置热更组件：每轮经 Load 整份重拉，内容变化时先比对冷字段——restartRequired 清单任一变更
+// 整单拒绝，放行即 Set 登记，消费方请求期读取。重载周期由 util
 // uconfig/reload 写死 10s，无配置项；加载失败保留旧值下轮重试。
-func NewReloader(file string, onSwapped func(*Config)) *reload.Reloader[Config] {
+func newReloader(file string) *reload.Reloader[Config] {
 	return reload.New(
 		func() (*Config, error) { return Load(file) },
-		func(_, new *Config) { swap(new, onSwapped) },
+		func(_, new *Config) { swap(new) },
 	)
 }
 
@@ -29,15 +27,12 @@ func NewReloader(file string, onSwapped func(*Config)) *reload.Reloader[Config] 
 // 生效）。
 // 比对基准取现役而非 reload 基线：拒绝一轮后基线已前移，回改文件时仍按
 // 「与运行现实的差异」正确放行。
-func swap(new *Config, onSwapped func(*Config)) {
+func swap(new *Config) {
 	if changed := restartRequired(Get(), new); len(changed) > 0 {
 		tlog.Warn(context.TODO(), "config update rejected, restart required, changed:%s", strings.Join(changed, ","))
 		return
 	}
 	Set(new)
-	if onSwapped != nil {
-		onSwapped(new)
-	}
 }
 
 // restartRequired 列出「构造期定死、换全局指针不生效」且发生变更的配置段：
@@ -47,9 +42,6 @@ func restartRequired(old, new *Config) []string {
 	if old.Belong != new.Belong || old.ServerType != new.ServerType ||
 		old.Zone != new.Zone || old.ServerId != new.ServerId {
 		changed = append(changed, "identity(belong/serverType/zone/serverId)")
-	}
-	if old.ServiceKey != new.ServiceKey {
-		changed = append(changed, "serviceKey")
 	}
 	if old.Ports != new.Ports {
 		changed = append(changed, "ports")

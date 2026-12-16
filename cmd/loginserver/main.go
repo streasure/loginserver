@@ -45,22 +45,14 @@ func main() {
 	}
 	defer tlog.Close()
 
-	// 加载配置：LoadConfig 即登记全局配置（config.Get），仓内构造与消费点
+	// 创建容器并加载配置：LoadConfig 登记配置并接入热更新组件；仓内构造与消费点
 	// 一律请求期取用，不沿构造参数逐层下发
-	conf, err := config.LoadConfig(*confFiles)
+	container := component.NewContainer()
+	conf, err := config.LoadConfig(container, *confFiles)
 	if err != nil {
 		tlog.Error(context.TODO(), "load config failed error:%v", err)
 		return
 	}
-
-	// 装配期按现役配置构建 loginToken 校验缓存（热更放行时由 config.NewReloader
-	// 的 onSwapped 回调重建）。HTTP 路由随 httphandler 包 init 自动注册，组合根
-	// 不再关心注册时机。业务经 service.GetAclService()/GetLoginService() 取用、
-	// Redis 数据访问经 rmodel.GetXXRepo() 取用（包级单例直取，不内嵌为字段）
-	service.GetLoginService().RefreshCache()
-
-	// 创建容器
-	container := component.NewContainer()
 
 	// 运行时性能参数（GC 调优、内存软上限）：Order 最先，Init 时先于任何业务组件
 	// 分配大量内存前应用，Destroy 时恢复应用前的运行时参数
@@ -112,21 +104,13 @@ func main() {
 	container.Add(internalcomponent.NewLoadComponent(conf.Load))
 	// 反代信任走 ugin 默认（不传 WithTrustedProxies = 只信 TCP 对端），
 	// X-Forwarded-For 伪造绕不过
-	container.Add(ugin.NewComponent(conf.ServiceKey, netutil.PortAddr(conf.Ports.HttpAddr),
+	container.Add(ugin.NewComponent(conf.ServiceKey(), netutil.PortAddr(conf.Ports.HttpAddr),
 		ugin.WithAPM(false),
 		ugin.WithPreMiddleware(uload.Middleware()),
 	))
 
 	// pprof
 	container.Add(upprof.NewUPprofComponent(netutil.PortAddr(conf.Ports.PprofPort)))
-
-	// 配置热更新（周期由 util uconfig/reload 写死 10s，无配置项）：加载口径、
-	// 冷字段整单拒绝、放行登记全部收口在 config.NewReloader；换后业务侧刷新
-	// （校验缓存窗口重建）经 onSwapped 回调。组件 Order 最大（util 内设定）：
-	// 最后启动（消费组件就绪后才开始换）、最先停循环
-	container.Add(config.NewReloader(*confFiles, func(*config.Config) {
-		service.GetLoginService().RefreshCache()
-	}))
 
 	tlog.Info(context.TODO(), "loginserver starting belong:%s serverType:%s zone:%s serverId:%s httpAddr:%d grpcAddr:%d",
 		conf.Belong, conf.ServerType, conf.Zone, conf.ServerId, conf.Ports.HttpAddr, conf.Ports.GrpcServiceAddr)

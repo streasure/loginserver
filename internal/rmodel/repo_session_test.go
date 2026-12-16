@@ -12,10 +12,10 @@ import (
 	"github.com/streasure/util/uredis"
 )
 
-// testRepo 测试用会话 repo（前缀请求期读 config.Get().ServiceKey，登记测试
+// testRepo 测试用会话 repo（前缀请求期按 identity 派生，登记测试
 // 前缀即可，无需构造登记）
 func testRepo() *SessionRepo {
-	config.Set(&config.Config{ServiceKey: "rmodel-test"})
+	config.Set(&config.Config{Belong: "rmodel-test"})
 	return GetSessionRepo()
 }
 

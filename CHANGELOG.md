@@ -21,6 +21,8 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- loginToken 校验缓存由登录服务按需创建，TTL 变更后首次访问换窗口；删除 main 的显式刷新和配置热更后的业务回调。
+- `config.LoadConfig` 接管 reloader 创建和容器注册；删除 main 对热更组件的单独装配。`ServiceKey` 改为按当前身份实时派生，不再存储于配置快照。
 - `LoginService`/`LoginServer` 去服务互嵌字段：封禁检测（IP 黑名单/封禁角色）
   与 gRPC handler 依赖改同包单例直取，与 `httphandler` 登录路径同款写法——
   同包两个包级 var 互相持有不产生任何解耦（构造期接线的残留）；随之
@@ -38,10 +40,8 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 - 热更 re-apply 通知链清除：限速阈值改请求期读（`ulimit.Config.Max` 静态
   字段改 `Limit func() int` 动态取值，`ApplyConfig`/`loginRateLimiter` 句柄
   删除——配置热换指针下次判定即生效）；`onConfigSwap`/`restartRequired`
-  约 50 行配置域逻辑从 main 迁入 `config.NewReloader(file, onSwapped)`，
-  冷字段整单拒绝/先换后登登记收口 config 包，main 热更装配只剩一行，换后
-  业务侧刷新（校验缓存窗口重建）经 onSwapped 回调；三段拒绝/放行/自愈
-  测试随迁 config 包（`swap` 直调，另补回调断言）
+  约 50 行配置域逻辑从 main 迁入 config 包，冷字段整单拒绝与登记收口；
+  `config.LoadConfig` 接管 reloader 创建及容器注册，校验缓存按需感知 TTL 变化
 - gRPC 管理拦截器修复热更失效：`AdminAuthUnaryInterceptor` 不再在工厂期捕获
   `config.Get()` 指针，改请求期取用——此前 `adminIPs` 热更只对 HTTP `adminGuard`
   生效，gRPC 侧仍按旧配置判定（与 README「adminIPs 即时生效」不符）；
@@ -55,11 +55,7 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
   段内全部来源）——`AclConfig.AdminIPAllowed` 一处匹配，HTTP `adminGuard`
   与 gRPC 管理拦截器同口径；非法条目解析失败不命中任何来源（fail-closed
   口径不变），样例 yaml/README 注释与 config 单测同步
-- token 校验缓存去 config ttl 副本：`cacheEntry{ttl, cache}` 请求期比对重建
-  删除，`cache` 改直接 `atomic.Pointer[timewindow.Cache]`（nil = 禁用），重建
-  收敛到 `RefreshCache()`——装配期调一次、`onConfigSwap` 放行后调一次
-  （`ValidateTokenCacheTtl` 属热放行字段，登记新配置随即重建，config.Get()
-  与缓存窗口同步换新）；请求期只读 Load，不再持有配置值副本
+- token 校验缓存按需按 TTL 重建；缓存仅保存当前窗口状态，不在配置中复制 TTL
 - service 单例去 atomic 登记：`defaultAcl`/`defaultLogin` 的
   `atomic.Pointer` 与 `NewAclService`/`NewLoginService` 构造登记删除，改
   包级 var 直取（`var loginService = &LoginService{}`，同包依赖同样直取、
@@ -69,8 +65,8 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 - repo 层按业务域拆分：单一 `Repo` + `NewRepo()` 组合根登记模式删除，改为
   `AccountRepo`/`LoginTokenRepo`/`ServersRepo`/`SessionRepo` 四个无状态
   repo 类型——包级 var 单例 + `GetXXRepo()` 供 service/httphandler 请求期
-  取用；键前缀改请求期读 `config.Get().ServiceKey`（identity 派生、构造期
-  定死恒定），共享层只剩 `GetRedisClient`/`getKey`；main 去掉
+  取用；键前缀改请求期按 identity 派生，ServiceKey 不存入配置，共享层只剩
+  `GetRedisClient`/`getKey`；main 去掉
   `rmodel.NewRepo()` 装配，kick 函数去掉 repo 参数直取 `GetSessionRepo()`
 - 配置面收敛：删除 `acl.cacheTtl`（服务器列表 Redis 缓存 TTL 改为 service 层
   写死常量 `serverListCacheTTL` = 5m，固定值无调参价值）与 `acl.trustedProxies`
