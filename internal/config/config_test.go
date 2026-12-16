@@ -1,10 +1,12 @@
 package config
 
 import (
-	"github.com/streasure/util/component"
 	"net/netip"
 	"path/filepath"
 	"testing"
+
+	"github.com/streasure/util/component"
+	"github.com/streasure/util/uconfig"
 )
 
 // TestLoadConfigDerivesServiceKey 冒烟：样例 yaml 可解析，派生服务键可用。
@@ -20,7 +22,7 @@ func TestLoadConfigDerivesServiceKey(t *testing.T) {
 
 // TestLoadConfigStressSmoke 压测配置可解析（同上口径，防样例文件键名漂移）
 func TestLoadConfigStressSmoke(t *testing.T) {
-	cfg, err := Load(filepath.Join("..", "..", "config", "loginserver_stress.yaml"))
+	cfg, err := uconfig.Load[Config](filepath.Join("..", "..", "config", "loginserver_stress.yaml"))
 	if err != nil {
 		t.Fatalf("LoadConfig stress: %v", err)
 	}

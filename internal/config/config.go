@@ -2,13 +2,11 @@ package config
 
 import (
 	"net/netip"
-	"sync"
 	"sync/atomic"
 
 	"github.com/streasure/protocol/enums"
 	"github.com/streasure/util/component"
-	"github.com/streasure/util/uconfig"
-	"github.com/streasure/util/uconfig/reload"
+	"github.com/streasure/util/uconfig/managed"
 	"github.com/streasure/util/udiscovery"
 	"github.com/streasure/util/uetcd"
 	"github.com/streasure/util/ugorm"
@@ -98,8 +96,6 @@ func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 
 // defaultConfig 保存启动时加载或热更放行的配置，供消费方经 Get 取用。
 var defaultConfig atomic.Pointer[Config]
-var reloaderMu sync.Mutex
-var reloader *reload.Reloader[Config]
 
 // Get 返回已登记的全局配置。LoadConfig 未调用即 panic（fail-fast）——
 // 装配顺序错误在首个取用点立即暴露，而不是留一个 nil 解引用在深处。
@@ -114,35 +110,7 @@ func Get() *Config {
 // Set 发布全局配置，由启动加载和热更调用。发布后不得修改配置实例。
 func Set(cfg *Config) { defaultConfig.Store(cfg) }
 
-// Load 加载配置文件并派生字段（ServiceKey 等，不进 yaml），不登记全局。
-// 启动 LoadConfig 与热更新重载共用本入口，保证解析与派生口径唯一。
-func Load(configFile ...string) (*Config, error) {
-	cfg, err := uconfig.Load[Config](configFile...)
-	if err != nil {
-		return nil, err
-	}
-	return cfg, nil
-}
-
-// LoadConfig 加载配置文件，返回配置实例并登记为全局配置（Get 取用）。
-// 本层不做业务校验：连接类（redis/db/etcd）由组件启动期校验兜底即失败，
-// 身份与业务参数缺项由消费点按各自语义兜住（adminIPs 空 = fail-closed 拒绝）。
+// LoadConfig 加载配置文件并交由应用容器管理，当前快照经 Get 读取。
 func LoadConfig(container *component.Container, configFile ...string) (*Config, error) {
-	cfg, err := Load(configFile...)
-	if err != nil {
-		return nil, err
-	}
-	Set(cfg)
-	reloaderMu.Lock()
-	if reloader != nil {
-		reloader.Destroy()
-	}
-	file := ""
-	if len(configFile) > 0 {
-		file = configFile[0]
-	}
-	reloader = newReloader(file)
-	container.Add(reloader)
-	reloaderMu.Unlock()
-	return cfg, nil
+	return managed.Load(container, &defaultConfig, configFile...)
 }

@@ -21,6 +21,7 @@ loginserver 服务的版本记录。依赖当前一律本地 `replace`，不做
 
 ### Changed
 
+- 配置加载和全量替换交给 util 管理；删除 loginserver 的字段级拒绝规则与重载接线。
 - loginToken 校验缓存由登录服务按需创建，TTL 变更后首次访问换窗口；删除 main 的显式刷新和配置热更后的业务回调。
 - `config.LoadConfig` 接管 reloader 创建和容器注册；删除 main 对热更组件的单独装配。`ServiceKey` 改为按当前身份实时派生，不再存储于配置快照。
 - `LoginService`/`LoginServer` 去服务互嵌字段：封禁检测（IP 黑名单/封禁角色）
