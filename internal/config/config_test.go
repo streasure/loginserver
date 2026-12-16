@@ -9,14 +9,27 @@ import (
 	"github.com/streasure/util/uconfig"
 )
 
-// TestLoadConfigDerivesServiceKey 冒烟：样例 yaml 可解析，派生服务键可用。
-func TestLoadConfigDerivesServiceKey(t *testing.T) {
-	cfg, err := LoadConfig(component.NewContainer(), filepath.Join("..", "..", "config", "loginserver.yaml"))
+// TestConfigComponentPublishesInitialSnapshot 验证样例配置在容器启动前即可使用。
+func TestConfigComponentPublishesInitialSnapshot(t *testing.T) {
+	c, err := NewComponent(filepath.Join("..", "..", "config", "loginserver.yaml"))
 	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
+		t.Fatalf("NewComponent: %v", err)
 	}
+	container := component.NewContainer()
+	container.Add(c)
+	cfg := Get()
 	if cfg.ServiceKey() == "" {
 		t.Fatal("ServiceKey must be derived, got empty")
+	}
+	if err := container.Init(); err != nil {
+		t.Fatalf("container.Init: %v", err)
+	}
+	t.Cleanup(container.Destroy)
+	if err := container.Start(); err != nil {
+		t.Fatalf("container.Start: %v", err)
+	}
+	if Get() != cfg {
+		t.Fatal("container startup should reuse the initial snapshot")
 	}
 }
 
@@ -24,7 +37,7 @@ func TestLoadConfigDerivesServiceKey(t *testing.T) {
 func TestLoadConfigStressSmoke(t *testing.T) {
 	cfg, err := uconfig.Load[Config](filepath.Join("..", "..", "config", "loginserver_stress.yaml"))
 	if err != nil {
-		t.Fatalf("LoadConfig stress: %v", err)
+		t.Fatalf("load stress config: %v", err)
 	}
 	if cfg.ServiceKey() == "" {
 		t.Fatal("ServiceKey must be derived, got empty")

@@ -58,7 +58,7 @@ Linux 用 `scripts/start-linux.sh`，完整步骤（建库、环境变量、syst
 
 **环境变量**：无。全部配置走 yaml（含 `acl.adminIPs` 管理白名单），本服务不读任何环境变量。
 
-**配置热更新**：由 `config.LoadConfig` 接入容器并管理，固定 10s 周期（`uconfig/reload` 写死，无配置项）定时整份重载 yaml；内容未变跳过，加载失败（文件写一半/未知键/格式错）保留旧配置继续服务。ServiceKey 根据当前身份实时派生，不存入配置快照。
+**配置热更新**：配置组件通过 `container.Add` 注册，固定 10s 周期（无配置项）定时整份重载 yaml；内容未变跳过，加载失败（文件写一半/未知键/格式错）保留旧配置继续服务。ServiceKey 根据当前身份实时派生，不存入配置快照。
 **下一次使用时生效**（请求期读取）：`limits.loginRatePerIP`、`limits.loginTokenExpireSeconds`、`limits.validateTokenCacheTtl`（TTL 变化后首次访问重建缓存，未命中回源 Redis）、`acl.adminIPs`。
 **全量替换**：解析成功后，`config.Get()` 返回整份新快照，不做字段级筛选。已启动的监听器、连接池和注册实例不会随快照替换而重建。例如，身份变更会立即影响新请求的 Redis 键前缀，但 etcd 注册仍使用启动时的身份；这类部署变更应通过重启统一生效。
 

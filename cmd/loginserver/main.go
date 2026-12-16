@@ -45,14 +45,14 @@ func main() {
 	}
 	defer tlog.Close()
 
-	// 创建容器并加载配置：LoadConfig 登记配置并接入热更新组件；仓内构造与消费点
-	// 一律请求期取用，不沿构造参数逐层下发
 	container := component.NewContainer()
-	conf, err := config.LoadConfig(container, *confFiles)
+	configComponent, err := config.NewComponent(*confFiles)
 	if err != nil {
 		tlog.Error(context.TODO(), "load config failed error:%v", err)
 		return
 	}
+	container.Add(configComponent)
+	conf := config.Get()
 
 	// 运行时性能参数（GC 调优、内存软上限）：Order 最先，Init 时先于任何业务组件
 	// 分配大量内存前应用，Destroy 时恢复应用前的运行时参数

@@ -97,12 +97,12 @@ func (a *AclConfig) AdminIPAllowed(ip netip.Addr) bool {
 // defaultConfig 保存启动时加载或热更放行的配置，供消费方经 Get 取用。
 var defaultConfig atomic.Pointer[Config]
 
-// Get 返回已登记的全局配置。LoadConfig 未调用即 panic（fail-fast）——
+// Get 返回已登记的全局配置。配置尚未加载即 panic（fail-fast）——
 // 装配顺序错误在首个取用点立即暴露，而不是留一个 nil 解引用在深处。
 func Get() *Config {
 	cfg := defaultConfig.Load()
 	if cfg == nil {
-		panic("config: Get called before LoadConfig")
+		panic("config: Get called before configuration was loaded")
 	}
 	return cfg
 }
@@ -110,7 +110,7 @@ func Get() *Config {
 // Set 发布全局配置，由启动加载和热更调用。发布后不得修改配置实例。
 func Set(cfg *Config) { defaultConfig.Store(cfg) }
 
-// LoadConfig 加载配置文件并交由应用容器管理，当前快照经 Get 读取。
-func LoadConfig(container *component.Container, configFile ...string) (*Config, error) {
-	return managed.Load(container, &defaultConfig, configFile...)
+// NewComponent 加载初始配置，返回由应用容器管理的配置组件。
+func NewComponent(configFile ...string) (component.Component, error) {
+	return managed.New(&defaultConfig, configFile...)
 }
