@@ -22,7 +22,7 @@ type Config struct {
 	ServerId   string
 	Ports      Ports
 	// Redis redis 段完整配置（连接池/超时 + 实例连接信息），校验在 uredis 组件
-	// Init 兜底；组件由 uredis.Init(conf.Redis) 一行创建并注册全局。
+	// Init 兜底；组件由 uredis.NewComponent(conf.Redis) 显式创建并注册。
 	Redis  uredis.Config `yaml:"redis"`
 	Etcd   uetcd.EtcdInfo
 	Limits LimitInfo

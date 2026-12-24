@@ -65,9 +65,8 @@ func main() {
 	// （Order 最大，销毁时最先注销），其余组件按 Add 顺序——redis 需先于 rpc/ugin
 	// （业务组件初始化依赖 redis 客户端）
 
-	// redis：配置解析/校验在 uredis.Config，此处一行创建并注册全局实例
-	// （rmodel 经 uredis.GetClient("rdb") 取用）
-	container.Add(uredis.Init(conf.Redis))
+	// redis：组件 Init 成功后发布全局客户端（rmodel 经 uredis.GetClient("rdb") 取用）
+	container.Add(uredis.NewComponent(conf.Redis))
 
 	// gorm：业务库（白/黑名单、封禁角色、服务器列表），配置形态对齐 ugorm.Config，
 	// 须在业务组件（rpc/ugin）之前 Init，dmodel 经 ugorm.GetDbContext 取用
